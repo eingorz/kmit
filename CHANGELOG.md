@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- New icon, a K built from frametime bars, for the application and the tray.
+
 ## 0.2.0
 
 - New settings window: a neutral black surface, one list of metrics with live

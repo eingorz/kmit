@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use ksni::blocking::{Handle, TrayMethods};
 use ksni::menu::StandardItem;
-use tiny_skia::{Color, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform};
+use tiny_skia::{Color, FillRule, Paint, Path, PathBuilder, Pixmap, Rect, Transform};
 
 pub struct Tray {
     stop: Arc<dyn Fn() + Send + Sync>,
@@ -72,39 +72,55 @@ impl ksni::Tray for Tray {
     }
 }
 
-/// The application icon (see `data/dev.kmit.svg`), in the tray's ARGB order.
+/// The bars of the K in `data/dev.kmit.svg`, fitted to a 32 px grid:
+/// (x, y, height), each 3 px wide.
+const BARS: [(u8, u8, u8); 7] = [
+    (5, 5, 22),
+    (10, 14, 4),
+    (15, 11, 10),
+    (20, 8, 5),
+    (20, 19, 5),
+    (25, 5, 5),
+    (25, 22, 5),
+];
+
+/// A square with rounded corners, `inset` from the edges of the 32 px grid.
+fn tile(inset: f32, radius: f32) -> Option<Path> {
+    let (a, b) = (inset, 32.0 - inset);
+    // Distance of a cubic control point that approximates a quarter circle.
+    let k = radius * 0.447_715;
+    let mut path = PathBuilder::new();
+    path.move_to(a + radius, a);
+    path.line_to(b - radius, a);
+    path.cubic_to(b - k, a, b, a + k, b, a + radius);
+    path.line_to(b, b - radius);
+    path.cubic_to(b, b - k, b - k, b, b - radius, b);
+    path.line_to(a + radius, b);
+    path.cubic_to(a + k, b, a, b - k, a, b - radius);
+    path.line_to(a, a + radius);
+    path.cubic_to(a, a + k, a + k, a, a + radius, a);
+    path.close();
+    path.finish()
+}
+
+/// The application icon in the tray's ARGB order. Sharp at 32 px.
 fn icon(size: u32) -> Option<ksni::Icon> {
     let mut pixmap = Pixmap::new(size, size)?;
-    let mut path = PathBuilder::new();
-    let points = [
-        (3.0, 18.0),
-        (9.0, 18.0),
-        (13.0, 7.0),
-        (19.0, 25.0),
-        (23.0, 18.0),
-        (29.0, 18.0),
-    ];
-    path.move_to(points[0].0, points[0].1);
-    for (x, y) in &points[1..] {
-        path.line_to(*x, *y);
-    }
-    let mut paint = Paint::default();
-    paint.set_color(Color::from_rgba8(0xED, 0xED, 0xED, 0xFF));
-    paint.anti_alias = true;
-    let stroke = Stroke {
-        width: 3.0,
-        line_cap: LineCap::Round,
-        line_join: LineJoin::Round,
-        ..Stroke::default()
-    };
     let scale = size as f32 / 32.0;
-    pixmap.stroke_path(
-        &path.finish()?,
-        &paint,
-        &stroke,
-        Transform::from_scale(scale, scale),
-        None,
-    );
+    let transform = Transform::from_scale(scale, scale);
+    let mut paint = Paint::default();
+    // The edge keeps the dark tile apart from a dark panel.
+    for (inset, radius, shade) in [(0.0, 7.0, 0x3A), (1.0, 6.0, 0x0A)] {
+        paint.set_color(Color::from_rgba8(shade, shade, shade, 0xFF));
+        let path = tile(inset, radius)?;
+        pixmap.fill_path(&path, &paint, FillRule::Winding, transform, None);
+    }
+    paint.set_color(Color::from_rgba8(0xED, 0xED, 0xED, 0xFF));
+    paint.anti_alias = false;
+    for (x, y, height) in BARS {
+        let bar = Rect::from_xywh(x.into(), y.into(), 3.0, height.into())?;
+        pixmap.fill_rect(bar, &paint, transform, None);
+    }
     let data = pixmap
         .pixels()
         .iter()
