@@ -85,7 +85,7 @@ window.
 | | Tested | Not tested |
 |---|---|---|
 | Desktop | GNOME (Wayland): capture and overlay | KDE, Hyprland, niri, Sway; X11 and gamescope sessions are not supported |
-| Applications | `vkcube`, a fullscreen test window | any real game, Proton |
+| Applications | `vkcube`, a fullscreen test window; a real game by eye, without measuring | Proton as such, FPS accuracy in real games |
 | GPU | NVIDIA; AMD sensor files on an integrated GPU | AMD graphics cards, Intel |
 | Settings window | mouse and keyboard on a virtual X server | screen readers, more than one monitor, fractional scaling |
 | Tray icon | menu actions against a test tray host | KDE and other real trays; GNOME shows none without an extension |
