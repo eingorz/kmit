@@ -3,6 +3,7 @@
 
 mod edit;
 mod metrics;
+mod runs;
 mod stage;
 mod thresholds;
 mod widgets;
@@ -15,7 +16,7 @@ use relm4::gtk::{self, gdk, gio, glib, pango, prelude::*};
 use relm4::{ComponentParts, RelmApp, SimpleComponent};
 
 use crate::config::{self, Anchor, Backdrop, Config, DEFAULT_FONT, Item, Preset};
-use crate::ipc;
+use crate::{ipc, state};
 use widgets::{
     Quiet, Sender, Swatch, dropdown, hbox, label, segment, segmented, spacer, spoken, vbox,
 };
@@ -75,6 +76,9 @@ pub enum Msg {
     Pick,
     Undo,
     Tick,
+    /// Stacked lines or a bar.
+    Bar(bool),
+    ClearRuns,
 }
 
 impl Msg {
@@ -103,6 +107,8 @@ struct Slider {
 }
 
 struct Appearance {
+    /// Stacked and bar.
+    layout: [gtk::ToggleButton; 2],
     sliders: Vec<Slider>,
     fonts: Vec<String>,
     font: gtk::DropDown,
@@ -124,6 +130,7 @@ pub struct Settings {
     metrics: metrics::Metrics,
     appearance: Appearance,
     thresholds: thresholds::Thresholds,
+    runs: runs::History,
     window: gtk::Window,
     presets: [(Preset, gtk::ToggleButton); 5],
     undo: gtk::Button,
@@ -131,8 +138,8 @@ pub struct Settings {
     /// The `kmit run` started from here, until it ends.
     child: Option<std::process::Child>,
     notice: gtk::Label,
-    /// The two halves that turn from side by side to stacked.
-    halves: [gtk::Box; 2],
+    /// The rows that turn from side by side to stacked.
+    halves: [gtk::Box; 3],
 }
 
 impl SimpleComponent for Settings {
@@ -165,7 +172,7 @@ impl SimpleComponent for Settings {
             }
         };
         let width = options.width.unwrap_or(1080);
-        window.set_default_size(width, options.height.unwrap_or(880));
+        window.set_default_size(width, options.height.unwrap_or(916));
         let (bar, presets, undo, pick) = header(&sender);
         window.set_titlebar(Some(&bar));
 
@@ -178,7 +185,11 @@ impl SimpleComponent for Settings {
         // The right column keeps its width; the rows expand inside it.
         metrics.cell.set_hexpand(false);
         thresholds.cell.set_hexpand(false);
+        let runs = runs::History::new(&quiet, &sender);
+        let shortcuts_cell = runs::shortcuts();
+        shortcuts_cell.set_hexpand(false);
         let column = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+        column.add_widget(&shortcuts_cell);
         column.add_widget(&metrics.cell);
         column.add_widget(&thresholds.cell);
 
@@ -188,10 +199,14 @@ impl SimpleComponent for Settings {
         let low = hbox(0, "low");
         low.append(&cell);
         low.append(&thresholds.cell);
+        let last = hbox(0, "low");
+        last.append(&runs.cell);
+        last.append(&shortcuts_cell);
         let page = vbox("page");
         page.append(&notice);
         page.append(&top);
         page.append(&low);
+        page.append(&last);
         let scroll = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::External)
             .child(&page)
@@ -218,13 +233,14 @@ impl SimpleComponent for Settings {
             metrics,
             appearance,
             thresholds,
+            runs,
             window: window.clone(),
             presets,
             undo,
             pick,
             child: None,
             notice,
-            halves: [top, low],
+            halves: [top, low, last],
         };
         model.arrange(width < NARROW);
         model.tick();
@@ -303,6 +319,14 @@ impl SimpleComponent for Settings {
                 self.pick_or_stop();
                 return;
             }
+            Msg::Bar(bar) => edit::set_bar(&mut self.config, bar),
+            Msg::ClearRuns => {
+                if let Err(e) = state::clear_runs() {
+                    self.say(&format!("Cannot clear the runs: {e:#}"));
+                }
+                self.runs.refresh();
+                return;
+            }
             Msg::Undo => {
                 if let Some(previous) = self.history.undo() {
                     self.config = previous;
@@ -331,6 +355,7 @@ impl Settings {
         self.metrics.sync(&self.config);
         self.appearance.sync(&self.config);
         self.thresholds.sync(&self.config);
+        self.runs.sync(&self.config);
         self.quiet.set(false);
         self.redraw();
     }
@@ -351,6 +376,7 @@ impl Settings {
                 self.say("Measuring could not start. Run `kmit` in a terminal to see why.");
             }
         }
+        self.runs.refresh();
         // Sample values stay unless something is measured.
         self.stage.data = stage::sample();
         self.stage.data.sensors = self.stage.sensors.sample(self.config.gpu);
@@ -465,6 +491,8 @@ impl Appearance {
                 .readout
                 .set_label(&format!("{value:.0} {}", slider.unit));
         }
+        self.layout[0].set_active(!config.is_bar());
+        self.layout[1].set_active(config.is_bar());
         let style = &config.style;
         if !self.fonts.contains(&style.font) {
             self.fonts.push(style.font.clone());
@@ -488,6 +516,17 @@ fn appearance(
     let cell = vbox("cell");
     cell.set_hexpand(true);
     cell.append(&label("Appearance", "heading"));
+    let line = hbox(14, "field");
+    line.append(&label("Layout", "fieldname"));
+    let control = segmented("Layout");
+    let layout = [(false, "Stacked"), (true, "Bar")].map(|(bar, name)| {
+        let button = segment(&control, name, &format!("{name} layout"));
+        let sender = sender.clone();
+        button.connect_clicked(move |_| sender.input(Msg::Bar(bar)));
+        button
+    });
+    line.append(&control);
+    cell.append(&line);
 
     type Number = (
         &'static str,
@@ -621,6 +660,7 @@ fn appearance(
     cell.append(&line);
 
     let appearance = Appearance {
+        layout,
         sliders,
         fonts,
         font,

@@ -400,21 +400,21 @@ impl Config {
 
 /// Replace a file in one step.
 pub fn write(path: &Path, text: &str) -> Result<()> {
-        // Write through a symlink instead of replacing it.
-        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-        let dir = path.parent().context("the config path has no directory")?;
-        std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
-        let temporary = path.with_extension(format!("tmp{}", std::process::id()));
-        let written = std::fs::File::create(&temporary)
-            .and_then(|mut file| {
-                file.write_all(text.as_bytes())?;
-                file.sync_all()
-            })
-            .and_then(|()| std::fs::rename(&temporary, &path));
-        if written.is_err() {
-            let _ = std::fs::remove_file(&temporary);
-        }
-        written.with_context(|| format!("cannot write {}", path.display()))
+    // Write through a symlink instead of replacing it.
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let dir = path.parent().context("the config path has no directory")?;
+    std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+    let temporary = path.with_extension(format!("tmp{}", std::process::id()));
+    let written = std::fs::File::create(&temporary)
+        .and_then(|mut file| {
+            file.write_all(text.as_bytes())?;
+            file.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&temporary, &path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written.with_context(|| format!("cannot write {}", path.display()))
 }
 
 pub fn default_path() -> PathBuf {

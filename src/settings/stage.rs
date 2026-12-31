@@ -254,9 +254,9 @@ impl Stage {
 
         let scale = self.front.scale_factor().max(1);
         // As wide as on the chosen monitor, so that a bar wraps as it will there.
-        let room = self.monitor_width(config).map(|width| {
-            ((width - 2 * config.placement.margin.max(0)) * scale) as f32
-        });
+        let room = self
+            .monitor_width(config)
+            .map(|width| ((width - 2 * config.placement.margin.max(0)) * scale) as f32);
         let rendered = self.renderer.render(config, &data, scale as f32, room);
         let k = f64::from(scale);
         let size = (

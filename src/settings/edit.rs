@@ -182,4 +182,23 @@ mod tests {
         assert_eq!(sizes, [4.0, 3.0, 1.0]);
         assert!(history.is_empty());
     }
+
+    #[test]
+    fn a_bar_stays_a_bar_when_the_list_changes() {
+        let mut config = Config {
+            preset: Preset::Bar,
+            ..Config::default()
+        };
+        switch(&mut config, Item::GpuPower, false);
+        assert_eq!(config.preset, Preset::Custom);
+        assert!(config.is_bar());
+
+        let shown = config.shown();
+        set_bar(&mut config, false);
+        assert!(!config.is_bar());
+        assert_eq!(config.shown(), shown);
+        set_bar(&mut config, true);
+        let text = toml::to_string(&config).unwrap();
+        assert!(toml::from_str::<Config>(&text).unwrap().is_bar());
+    }
 }

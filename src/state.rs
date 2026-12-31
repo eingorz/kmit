@@ -136,10 +136,14 @@ pub fn runs() -> Vec<Run> {
 
 pub fn add_run(run: Run) -> Result<()> {
     let mut runs = runs();
+    keep(&mut runs, run);
+    write("runs.toml", &Runs { run: runs })
+}
+
+fn keep(runs: &mut Vec<Run>, run: Run) {
     runs.push(run);
     let excess = runs.len().saturating_sub(KEPT);
     runs.drain(..excess);
-    write("runs.toml", &Runs { run: runs })
 }
 
 pub fn clear_runs() -> Result<()> {
@@ -168,6 +172,23 @@ mod tests {
             limit: 60.0,
         };
         assert_eq!(run.text(), "Avg 118 FPS, 42 min, 3 % of the time under 60");
+    }
+
+    #[test]
+    fn only_the_last_twenty_runs_are_kept() {
+        let mut runs = Vec::new();
+        for ended in 0..25 {
+            let summary = Summary {
+                seconds: 60.0,
+                fps: 100.0,
+                under: 0.0,
+            };
+            let mut run = Run::new(summary, 60.0);
+            run.ended = ended;
+            keep(&mut runs, run);
+        }
+        assert_eq!(runs.len(), 20);
+        assert_eq!((runs[0].ended, runs[19].ended), (5, 24));
     }
 
     #[test]

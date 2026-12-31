@@ -655,17 +655,28 @@ fn compare_line(compare: &Compare, style: &Style, size: f32) -> Line {
         spacing: 0.0,
         color,
     };
-    let templates = ["8888", "+888 %", ""];
     let texts = compare.texts();
     let age = compare.age.is_some().then(|| texts.len() - 1);
     let cells = texts
         .into_iter()
         .enumerate()
-        .map(|(i, content)| Cell {
-            value: span(content, if Some(i) == age { dim } else { text }),
-            template: templates.get(i).copied().unwrap_or(""),
-            unit: None,
-            gap: 0.0,
+        .map(|(i, content)| {
+            // Words get more room than numbers in columns need, and the age,
+            // which does not change, needs no space kept for it.
+            let few = compare.average.is_err() && i == 1;
+            let (content, template) = if Some(i) == age {
+                (format!("  {content}"), "")
+            } else if few {
+                (format!("  {content}"), "  10/10 s")
+            } else {
+                (content, if i == 0 { "8888" } else { "+888 %" })
+            };
+            Cell {
+                value: span(content, if Some(i) == age { dim } else { text }),
+                template,
+                unit: None,
+                gap: 0.0,
+            }
         })
         .collect();
     Line::Values {
