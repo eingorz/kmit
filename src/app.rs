@@ -13,7 +13,7 @@ use crate::config::{self, Metric};
 use crate::render::{Data, Renderer};
 use crate::sensors::Sensors;
 use crate::stats::{self, FrameStats, monotonic_ns};
-use crate::{ipc, overlay};
+use crate::{ipc, overlay, tray};
 
 const TICK: Duration = Duration::from_millis(100);
 
@@ -55,6 +55,9 @@ pub fn run(options: Options) -> Result<()> {
             },
         )?;
     }
+    // Held for as long as the overlay runs; `None` where there is no tray.
+    let _tray = tray::show(stop, options.config.clone());
+
     let runtime = tokio::runtime::Runtime::new()?;
     let (stop_capture, stop_rx) = capture::stop_channel();
     let mut portal = None;

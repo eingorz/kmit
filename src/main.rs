@@ -10,6 +10,7 @@ mod render;
 mod sensors;
 mod settings;
 mod stats;
+mod tray;
 
 use std::path::PathBuf;
 

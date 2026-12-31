@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=Kmit
+Comment=Show the FPS of any window as an overlay
+Exec=kmit
+Icon=dev.kmit
+Terminal=false
+Categories=Utility;
+Keywords=fps;overlay;game;
+Actions=settings;stop;
+
+[Desktop Action settings]
+Name=Settings
+Exec=kmit settings
+
+[Desktop Action stop]
+Name=Stop
+Exec=kmit stop
