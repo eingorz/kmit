@@ -137,6 +137,17 @@ impl X11Overlay {
     }
 }
 
+pub fn primary_monitor() -> Result<Option<String>> {
+    let (conn, screen) = x11rb::connect(None)?;
+    let root = conn.setup().roots[screen].root;
+    let monitors = conn.randr_get_monitors(root, true)?.reply()?.monitors;
+    let Some(monitor) = monitors.iter().find(|m| m.primary) else {
+        return Ok(None);
+    };
+    let name = conn.get_atom_name(monitor.name)?.reply()?.name;
+    Ok(String::from_utf8(name).ok())
+}
+
 impl Overlay for X11Overlay {
     fn show(&mut self, pixmap: &Pixmap, placement: &Placement) -> Result<()> {
         let size = (pixmap.width() as i32, pixmap.height() as i32);

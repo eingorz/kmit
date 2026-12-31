@@ -10,9 +10,9 @@ use anyhow::{Context, Result};
 
 use crate::capture::{self, Event, Portal};
 use crate::config::{self, Metric};
-use crate::render::{Data, GRAPH_SPAN_NS, Renderer};
+use crate::render::{Data, Renderer};
 use crate::sensors::Sensors;
-use crate::stats::{FrameStats, monotonic_ns};
+use crate::stats::{self, FrameStats, monotonic_ns};
 use crate::{ipc, overlay};
 
 const TICK: Duration = Duration::from_millis(100);
@@ -29,18 +29,32 @@ pub struct Options {
 pub fn run(options: Options) -> Result<()> {
     let stopping = Arc::new(AtomicBool::new(false));
     let capturing = Arc::new(AtomicBool::new(false));
-    {
+    let stats = Arc::new(Mutex::new(FrameStats::new()));
+    let stop: Arc<dyn Fn() + Send + Sync> = {
         let (stopping, capturing) = (stopping.clone(), capturing.clone());
-        ipc::serve(move || {
+        Arc::new(move || {
             stopping.store(true, Ordering::SeqCst);
             // While the picker is open there is nothing to shut down.
             if !capturing.load(Ordering::SeqCst) {
                 std::process::exit(0);
             }
-        })?;
+        })
+    };
+    {
+        let (stop, stats) = (stop.clone(), stats.clone());
+        ipc::serve(
+            move || stop(),
+            move || {
+                let now = monotonic_ns();
+                let stats = stats.lock().unwrap();
+                stats::encode(
+                    stats.reading(now),
+                    stats.average_fps(now),
+                    &stats.intervals_ms(now.saturating_sub(10_000_000_000)),
+                )
+            },
+        )?;
     }
-
-    let stats = Arc::new(Mutex::new(FrameStats::new()));
     let runtime = tokio::runtime::Runtime::new()?;
     let (stop_capture, stop_rx) = capture::stop_channel();
     let mut portal = None;
@@ -110,7 +124,7 @@ fn display(
             data.intervals_ms = stats
                 .lock()
                 .unwrap()
-                .intervals_ms(now.saturating_sub(GRAPH_SPAN_NS));
+                .intervals_ms(now.saturating_sub(config.graph.span_ns()));
         }
         let scale = overlay.scale();
         let key = (data.clone(), scale);

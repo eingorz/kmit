@@ -57,6 +57,18 @@ impl Sensors {
         }
     }
 
+    /// Names in the order `sample` numbers the cards.
+    pub fn gpu_names(&self) -> Vec<String> {
+        self.gpus
+            .iter()
+            .map(|gpu| match gpu {
+                Gpu::Nvidia(g) => g.name(),
+                Gpu::Amd(_) => "AMD GPU".into(),
+                Gpu::Intel(_) => "Intel GPU".into(),
+            })
+            .collect()
+    }
+
     pub fn sample(&mut self, gpu: usize) -> Sample {
         let mut sample = Sample::default();
         match self.gpus.get_mut(gpu) {

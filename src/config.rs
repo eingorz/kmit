@@ -1,13 +1,17 @@
 //! `~/.config/kmit/config.toml`: presets, placement and look.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+/// Bundled with kmit.
+pub const DEFAULT_FONT: &str = "IBM Plex Sans Condensed";
+
 /// Anything the overlay can show.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// The declaration order is the order within a row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Metric {
     Fps,
@@ -92,7 +96,53 @@ impl Default for Placement {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+pub struct Graph {
+    /// Seconds of frame history, 1 to 10.
+    pub seconds: f32,
+    /// Height in multiples of the text size.
+    pub height: f32,
+    /// Frame time at the top edge in ms; 0 is three times the median.
+    pub max_ms: f32,
+}
+
+impl Default for Graph {
+    fn default() -> Self {
+        Self {
+            seconds: 3.0,
+            height: 2.0,
+            max_ms: 0.0,
+        }
+    }
+}
+
+impl Graph {
+    pub fn span_ns(&self) -> u64 {
+        (f64::from(self.seconds.clamp(1.0, 10.0)) * 1e9) as u64
+    }
+}
+
+/// What the settings preview is shown against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Backdrop {
+    #[default]
+    Dark,
+    Light,
+    Image,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Preview {
+    pub backdrop: Backdrop,
+    pub image: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Style {
+    /// Font family of the overlay.
+    pub font: String,
     /// Base text size in pixels.
     pub size: f32,
     /// Background opacity, 0 to 1.
@@ -109,6 +159,7 @@ pub struct Style {
 impl Default for Style {
     fn default() -> Self {
         Self {
+            font: DEFAULT_FONT.into(),
             size: 16.0,
             opacity: 0.8,
             radius: 4.0,
@@ -134,6 +185,8 @@ pub struct Config {
     pub gpu: usize,
     pub placement: Placement,
     pub style: Style,
+    pub graph: Graph,
+    pub preview: Preview,
 }
 
 impl Default for Config {
@@ -145,6 +198,8 @@ impl Default for Config {
             gpu: 0,
             placement: Placement::default(),
             style: Style::default(),
+            graph: Graph::default(),
+            preview: Preview::default(),
         }
     }
 }
@@ -164,6 +219,26 @@ impl Config {
             Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
         }
     }
+
+    /// Replace the file in one step, so a reader never sees half of it.
+    pub fn save(&self, path: &Path) -> Result<()> {
+        let text = toml::to_string(self).context("cannot serialise the settings")?;
+        // Write through a symlink instead of replacing it.
+        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+        let dir = path.parent().context("the config path has no directory")?;
+        std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+        let temporary = path.with_extension(format!("toml.{}", std::process::id()));
+        let written = std::fs::File::create(&temporary)
+            .and_then(|mut file| {
+                file.write_all(text.as_bytes())?;
+                file.sync_all()
+            })
+            .and_then(|()| std::fs::rename(&temporary, &path));
+        if written.is_err() {
+            let _ = std::fs::remove_file(&temporary);
+        }
+        written.with_context(|| format!("cannot write {}", path.display()))
+    }
 }
 
 pub fn default_path() -> PathBuf {
@@ -178,26 +253,21 @@ pub fn default_path() -> PathBuf {
 /// Reloads the file when it changes. A broken edit keeps the last good value.
 pub struct Watcher {
     path: PathBuf,
-    modified: Option<SystemTime>,
+    /// The file as last read; `None` when it could not be read.
+    text: Option<String>,
     pub config: Config,
 }
 
 impl Watcher {
     pub fn new(path: PathBuf) -> Self {
         let mut watcher = Self {
-            modified: None,
+            text: None,
             config: Config::default(),
             path,
         };
-        watcher.modified = watcher.mtime();
+        watcher.text = std::fs::read_to_string(&watcher.path).ok();
         watcher.reload();
         watcher
-    }
-
-    fn mtime(&self) -> Option<SystemTime> {
-        std::fs::metadata(&self.path)
-            .and_then(|m| m.modified())
-            .ok()
     }
 
     fn reload(&mut self) {
@@ -207,13 +277,14 @@ impl Watcher {
         }
     }
 
-    /// Returns true when the configuration changed.
+    /// Returns true when the configuration changed. The file is small enough
+    /// to compare whole, which misses no write however quickly it follows.
     pub fn poll(&mut self) -> bool {
-        let modified = self.mtime();
-        if modified == self.modified {
+        let text = std::fs::read_to_string(&self.path).ok();
+        if text == self.text {
             return false;
         }
-        self.modified = modified;
+        self.text = text;
         let old = self.config.clone();
         self.reload();
         old != self.config
@@ -266,5 +337,26 @@ mod tests {
             Config::default()
         );
         assert!(toml::from_str::<Config>("presett = \"full\"").is_err());
+    }
+
+    #[test]
+    fn save_is_atomic_and_watched() {
+        let dir = std::env::temp_dir().join(format!("kmit-test-save-{}", std::process::id()));
+        let path = dir.join("kmit/config.toml");
+        let mut watcher = Watcher::new(path.clone());
+        assert!(!watcher.poll());
+
+        let mut config = Config::default();
+        config.style.size = 20.0;
+        config.preview.image = Some("/some/picture.png".into());
+        config.save(&path).unwrap();
+        assert!(watcher.poll());
+        assert_eq!(watcher.config, config);
+        assert_eq!(std::fs::read_dir(dir.join("kmit")).unwrap().count(), 1);
+
+        std::fs::write(&path, "size = [broken").unwrap();
+        assert!(!watcher.poll(), "a broken file keeps the last good value");
+        assert_eq!(watcher.config, config);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

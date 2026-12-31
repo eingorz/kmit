@@ -30,6 +30,11 @@ pub fn create() -> Result<Box<dyn Overlay>> {
     })
 }
 
+/// The monitor used when none is configured, as XWayland or X11 names it.
+pub fn primary_monitor() -> Option<String> {
+    x11::primary_monitor().ok().flatten()
+}
+
 /// Top-left corner of a `size` box inside a monitor, both as (x, y) offsets.
 pub fn position(monitor: (i32, i32), size: (i32, i32), anchor: Anchor, margin: i32) -> (i32, i32) {
     use Anchor::*;

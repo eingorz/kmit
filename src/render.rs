@@ -1,24 +1,22 @@
 //! Draws the overlay. The settings preview uses the same code.
 
 use cosmic_text::{
-    Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, Weight, fontdb,
+    Attrs, Buffer, Family, FeatureTag, FontFeatures, FontSystem, Metrics, Shaping, SwashCache,
+    Weight, fontdb,
 };
 use tiny_skia::{
     Color, FillRule, Paint, PathBuilder, Pixmap, PremultipliedColorU8, Stroke, Transform,
 };
 
-use crate::config::{Config, Metric, Style};
+use crate::config::{Config, Graph, Metric, Style};
 use crate::sensors::Sample;
 use crate::stats::Reading;
 
-const FONT: &str = "IBM Plex Sans Condensed";
-const FONTS: [&[u8]; 2] = [
+const FONTS: [&[u8]; 3] = [
+    include_bytes!("../assets/fonts/Inter.ttf"),
     include_bytes!("../assets/fonts/IBMPlexSansCondensed-Regular.ttf"),
     include_bytes!("../assets/fonts/IBMPlexSansCondensed-Medium.ttf"),
 ];
-
-/// How much frame history the graph shows.
-pub const GRAPH_SPAN_NS: u64 = 3_000_000_000;
 
 /// Everything the overlay displays at one moment.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -33,8 +31,6 @@ pub struct Data {
 pub struct Rendered {
     pub pixmap: Pixmap,
     /// Vertical extent (top, height) of each configured row; `None` if hidden.
-    // Row selection in the settings preview (M3b).
-    #[cfg_attr(not(test), expect(dead_code))]
     pub rows: Vec<Option<(f32, f32)>>,
 }
 
@@ -61,6 +57,9 @@ enum Line {
 pub struct Renderer {
     fonts: FontSystem,
     cache: SwashCache,
+    /// Family of the frame being drawn.
+    family: String,
+    system_fonts: bool,
 }
 
 impl Renderer {
@@ -72,11 +71,14 @@ impl Renderer {
         Self {
             fonts: FontSystem::new_with_locale_and_db("en-US".into(), db),
             cache: SwashCache::new(),
+            family: String::new(),
+            system_fonts: false,
         }
     }
 
     pub fn render(&mut self, config: &Config, data: &Data, scale: f32) -> Rendered {
         let style = &config.style;
+        self.use_family(&style.font);
         let size = style.size.clamp(8.0, 64.0) * scale;
         let rows = config.active_rows();
         let bare = rows.concat() == [Metric::Fps];
@@ -89,7 +91,7 @@ impl Renderer {
         let pad_y = (size * 0.45).round();
         let gap = (size * 0.2).round();
         let cell_gap = size;
-        let graph_height = (size * 2.0).round();
+        let graph_height = (size * config.graph.height.clamp(1.0, 6.0)).round();
 
         let mut columns: Vec<f32> = Vec::new();
         for line in lines.iter().flatten() {
@@ -163,6 +165,7 @@ impl Renderer {
                         &mut pixmap,
                         &data.intervals_ms,
                         color,
+                        &config.graph,
                         (pad_x, *top, width, *line_height),
                         scale,
                     );
@@ -195,6 +198,26 @@ impl Renderer {
         }
     }
 
+    /// Installed fonts are only scanned if a font outside the bundle is asked for.
+    fn use_family(&mut self, family: &str) {
+        let known = |fonts: &FontSystem| {
+            fonts
+                .db()
+                .faces()
+                .any(|f| f.families.iter().any(|(name, _)| name == family))
+        };
+        if !known(&self.fonts) && !self.system_fonts {
+            self.fonts.db_mut().load_system_fonts();
+            self.system_fonts = true;
+        }
+        let family = if known(&self.fonts) {
+            family
+        } else {
+            crate::config::DEFAULT_FONT
+        };
+        family.clone_into(&mut self.family);
+    }
+
     fn cell(&mut self, pixmap: &mut Pixmap, cell: &Cell, x: f32, baseline: f32) {
         let mut at = x;
         for span in &cell.0 {
@@ -209,7 +232,12 @@ impl Renderer {
         } else {
             Weight::NORMAL
         };
-        let attrs = Attrs::new().family(Family::Name(FONT)).weight(weight);
+        let mut features = FontFeatures::new();
+        features.enable(FeatureTag::new(b"tnum"));
+        let attrs = Attrs::new()
+            .family(Family::Name(&self.family))
+            .weight(weight)
+            .font_features(features);
         buffer.set_size(None, None);
         buffer.set_text(text, &attrs, Shaping::Advanced, None);
         buffer.shape_until_scroll(&mut self.fonts, false);
@@ -457,12 +485,14 @@ fn background(pixmap: &mut Pixmap, style: &Style, radius: f32) {
     }
 }
 
-/// A sparkline with one point per column, the longest interval in it. Three
-/// times the median is full height, so a steady rate draws a low flat line.
+/// A sparkline with one point per column, the longest interval in it. Unless a
+/// scale is set, three times the median is full height, so a steady rate draws
+/// a low flat line.
 fn graph(
     pixmap: &mut Pixmap,
     intervals: &[f32],
     color: Color,
+    options: &Graph,
     (x, y, width, height): (f32, f32, f32, f32),
     scale: f32,
 ) {
@@ -471,10 +501,14 @@ fn graph(
     }
     let mut sorted = intervals.to_vec();
     sorted.sort_unstable_by(f32::total_cmp);
-    let full = (sorted[sorted.len() / 2] * 3.0).max(1.0);
+    let full = if options.max_ms > 0.0 {
+        options.max_ms
+    } else {
+        (sorted[sorted.len() / 2] * 3.0).max(1.0)
+    };
     let step = (2.0 * scale).max(1.0);
     let total: f32 = intervals.iter().sum();
-    let span_ms = (GRAPH_SPAN_NS / 1_000_000) as f32;
+    let span_ms = (options.span_ns() / 1_000_000) as f32;
     let mut columns = vec![0.0f32; (width / step) as usize];
     // The newest interval ends at the right edge; a partial history is right-aligned.
     let mut at = span_ms - total.min(span_ms);

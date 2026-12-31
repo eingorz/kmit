@@ -100,6 +100,46 @@ impl FrameStats {
     }
 }
 
+/// What a running measurement reports to the settings window: a line with FPS,
+/// frametime, 1% low and average, then a line of frame intervals. Empty while
+/// the window is not redrawing.
+pub fn encode(reading: Option<Reading>, average: Option<f64>, intervals: &[f32]) -> String {
+    let Some(r) = reading else {
+        return String::new();
+    };
+    let intervals: Vec<String> = intervals.iter().map(|d| format!("{d:.2}")).collect();
+    format!(
+        "{} {} {} {}\n{}",
+        r.fps,
+        r.frametime_ms,
+        r.low_1pct_fps,
+        average.unwrap_or(r.fps),
+        intervals.join(" ")
+    )
+}
+
+/// The reverse of [`encode`].
+pub fn decode(text: &str) -> Option<(Reading, f64, Vec<f32>)> {
+    let mut lines = text.lines();
+    let mut numbers = lines.next()?.split(' ').map(|n| n.parse::<f64>().ok());
+    let mut next = || numbers.next().flatten();
+    let reading = Reading {
+        fps: next()?,
+        frametime_ms: next()?,
+        low_1pct_fps: next()?,
+    };
+    let average = next()?;
+    let intervals = lines.next().unwrap_or_default();
+    Some((
+        reading,
+        average,
+        intervals
+            .split_whitespace()
+            .filter_map(|n| n.parse().ok())
+            .collect(),
+    ))
+}
+
 /// Current `CLOCK_MONOTONIC` time, the clock PipeWire stamps buffers with.
 pub fn monotonic_ns() -> u64 {
     let mut ts = libc::timespec {
@@ -174,5 +214,17 @@ mod tests {
         s.push(t);
         s.push(t - 5);
         assert!((s.reading(t).unwrap().fps - 100.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn status_text_round_trips() {
+        let reading = Reading {
+            fps: 144.0,
+            frametime_ms: 6.9,
+            low_1pct_fps: 118.0,
+        };
+        let text = encode(Some(reading), Some(141.0), &[6.5, 7.25]);
+        assert_eq!(decode(&text), Some((reading, 141.0, vec![6.5, 7.25])));
+        assert_eq!(decode(&encode(None, None, &[])), None);
     }
 }

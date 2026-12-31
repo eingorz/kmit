@@ -27,6 +27,13 @@ impl Nvidia {
             .collect()
     }
 
+    pub fn name(&self) -> String {
+        self.nvml
+            .device_by_index(self.index)
+            .and_then(|d| d.name())
+            .unwrap_or_else(|_| "NVIDIA GPU".into())
+    }
+
     pub fn sample(&self, out: &mut Sample) {
         let Ok(device) = self.nvml.device_by_index(self.index) else {
             return;
