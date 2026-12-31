@@ -1,7 +1,7 @@
 //! Draws the overlay. The settings preview uses the same code.
 
 use cosmic_text::{
-    fontdb, Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, Weight,
+    Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, Weight, fontdb,
 };
 use tiny_skia::{
     Color, FillRule, Paint, PathBuilder, Pixmap, PremultipliedColorU8, Stroke, Transform,
@@ -33,6 +33,7 @@ pub struct Data {
 pub struct Rendered {
     pub pixmap: Pixmap,
     /// Vertical extent (top, height) of each configured row; `None` if hidden.
+    // Row selection in the settings preview (M3b).
     #[cfg_attr(not(test), expect(dead_code))]
     pub rows: Vec<Option<(f32, f32)>>,
 }
@@ -137,7 +138,11 @@ impl Renderer {
 
         let empty = height == 0.0;
         let w = (width + pad_x * 2.0).ceil().max(1.0) as u32;
-        let h = if empty { 1 } else { (height + pad_y * 2.0).ceil() as u32 };
+        let h = if empty {
+            1
+        } else {
+            (height + pad_y * 2.0).ceil() as u32
+        };
         let mut pixmap = Pixmap::new(w, h).expect("overlay has a non-zero size");
         if empty {
             return Rendered {
@@ -244,16 +249,21 @@ impl Renderer {
         let color = cosmic_text::Color::rgb(c.red(), c.green(), c.blue());
         let (width, height) = (pixmap.width() as i32, pixmap.height() as i32);
         let pixels = pixmap.pixels_mut();
-        buffer.draw(&mut self.fonts, &mut self.cache, color, |px, py, w, h, c| {
-            for y in (oy + py)..(oy + py + h as i32) {
-                for x in (ox + px)..(ox + px + w as i32) {
-                    if x >= 0 && y >= 0 && x < width && y < height {
-                        let i = (y * width + x) as usize;
-                        pixels[i] = blend(pixels[i], c);
+        buffer.draw(
+            &mut self.fonts,
+            &mut self.cache,
+            color,
+            |px, py, w, h, c| {
+                for y in (oy + py)..(oy + py + h as i32) {
+                    for x in (ox + px)..(ox + px + w as i32) {
+                        if x >= 0 && y >= 0 && x < width && y < height {
+                            let i = (y * width + x) as usize;
+                            pixels[i] = blend(pixels[i], c);
+                        }
                     }
                 }
-            }
-        });
+            },
+        );
         advance
     }
 }
@@ -386,10 +396,7 @@ fn cell(
             ),
         ],
         Graph => return None,
-        GpuUsage => vec![
-            label("GPU"),
-            value(format!("{:.0}%", s.gpu_usage?), "100%"),
-        ],
+        GpuUsage => vec![label("GPU"), value(format!("{:.0}%", s.gpu_usage?), "100%")],
         GpuTemp | GpuPower | CpuTemp => {
             let (v, family, name): (String, &[Metric], &str) = match metric {
                 GpuTemp => (
@@ -402,11 +409,7 @@ fn cell(
                     &[GpuUsage, GpuTemp, GpuPower],
                     "GPU",
                 ),
-                _ => (
-                    format!("{:.0}°C", s.cpu_temp?),
-                    &[CpuUsage, CpuTemp],
-                    "CPU",
-                ),
+                _ => (format!("{:.0}°C", s.cpu_temp?), &[CpuUsage, CpuTemp], "CPU"),
             };
             let mut spans = Vec::new();
             if first(family) {
@@ -415,10 +418,7 @@ fn cell(
             spans.push(value(v, if metric == GpuPower { "888 W" } else { "88°C" }));
             spans
         }
-        CpuUsage => vec![
-            label("CPU"),
-            value(format!("{:.0}%", s.cpu_usage?), "100%"),
-        ],
+        CpuUsage => vec![label("CPU"), value(format!("{:.0}%", s.cpu_usage?), "100%")],
         Vram => vec![label("VRAM"), value(format!("{:.1}", s.vram_gib?), "88.8")],
         Ram => vec![label("RAM"), value(format!("{:.1}", s.ram_gib?), "88.8")],
     };
@@ -447,7 +447,13 @@ fn background(pixmap: &mut Pixmap, style: &Style, radius: f32) {
     paint.set_color(color);
     paint.anti_alias = true;
     if let Some(path) = path.finish() {
-        pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+        pixmap.fill_path(
+            &path,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
     }
 }
 

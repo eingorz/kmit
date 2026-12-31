@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{read_number, Sample};
+use super::{Sample, read_number};
 
 /// hwmon drivers that report the CPU package temperature.
 const CPU_HWMON: [&str; 3] = ["k10temp", "zenpower", "coretemp"];
@@ -40,26 +40,29 @@ impl Cpu {
         if let Some(now) = std::fs::read_to_string(&self.stat)
             .ok()
             .and_then(|s| busy_total(&s))
-            && let Some((busy, total)) = self.last.replace(now) {
-                // Two samples within one clock tick keep the previous value.
-                if now.1 > total {
-                    self.usage = Some(100.0 * (now.0 - busy) as f32 / (now.1 - total) as f32);
-                }
+            && let Some((busy, total)) = self.last.replace(now)
+        {
+            // Two samples within one clock tick keep the previous value.
+            if now.1 > total {
+                self.usage = Some(100.0 * (now.0 - busy) as f32 / (now.1 - total) as f32);
             }
+        }
         out.cpu_usage = self.usage;
         out.cpu_temp = self
             .temp
             .clone()
             .and_then(read_number)
             .map(|v| (v / 1000.0) as f32);
-        out.ram_gib = std::fs::read_to_string(&self.meminfo).ok().and_then(|text| {
-            let kib = |key: &str| -> Option<u64> {
-                let line = text.lines().find(|l| l.starts_with(key))?;
-                line.split_whitespace().nth(1)?.parse().ok()
-            };
-            let used = kib("MemTotal:")?.saturating_sub(kib("MemAvailable:")?);
-            Some(used as f32 / (1 << 20) as f32)
-        });
+        out.ram_gib = std::fs::read_to_string(&self.meminfo)
+            .ok()
+            .and_then(|text| {
+                let kib = |key: &str| -> Option<u64> {
+                    let line = text.lines().find(|l| l.starts_with(key))?;
+                    line.split_whitespace().nth(1)?.parse().ok()
+                };
+                let used = kib("MemTotal:")?.saturating_sub(kib("MemAvailable:")?);
+                Some(used as f32 / (1 << 20) as f32)
+            });
     }
 }
 

@@ -1,83 +1,85 @@
-# Kmit: FPS overlay pro libovolné okno
+# Kmit: an FPS overlay for any window
 
-> Spustíš, vybereš okno, vidíš FPS. Bez launch options, bez restartu hry, bez zásahu do jejího procesu.
+> Launch it, pick a window, see the FPS. No launch options, no game restart, nothing touches the game's process.
 
-**Název:** *kmit* je jeden záchvěv, stejný základ jako *kmitočet* (frekvence). Krátké, bez diakritiky, dobře se píše do terminálu.
+**Name:** *kmit* is Czech for a single oscillation, the root of *kmitočet* (frequency). Short, plain ASCII, easy to type in a terminal.
+
+**Language:** the project is English only: UI, overlay, CLI output, desktop entry and documentation. There is no localization layer.
 
 ## Context
 
-MangoHud se musí zapnout předem a načítá se do procesu hry. Na rychlé „kolik to teď má FPS?“ je to zbytečně moc. Cílem je malá appka v Rustu, která se připojí k už běžící hře přes systémový dialog pro výběr okna (stejný jako při streamování) a ukáže nastavitelný overlay.
+MangoHud has to be enabled in advance and is loaded into the game's process. For a quick "what FPS is this getting right now?" that is too much. The goal is a small Rust app that attaches to an already running game through the system window picker (the same one used for screen sharing) and shows a configurable overlay.
 
-**„Univerzální jako MangoHud“ chápu takto:** nezáleží na desktopu, grafice ani na tom, jestli hra používá Vulkan, OpenGL, Proton nebo nativní Wayland.
+**"As universal as MangoHud" means:** it does not matter which desktop or GPU is used, or whether the game uses Vulkan, OpenGL, Proton or native Wayland.
 
-## Hotovo když
+## Done when
 
-1. `kmit` otevře systémový výběr okna a ukáže overlay s FPS do ±3 % od MangoHudu při 60, 120 a 180 FPS.
-2. Overlay je vidět nad fullscreen hrou a propouští kliky.
-3. Vzhled a metriky jdou měnit v nastavení a změna se projeví hned.
+1. `kmit` opens the system window picker and shows an overlay with FPS within ±3 % of MangoHud at 60, 120 and 180 FPS.
+2. The overlay is visible above a fullscreen game and lets clicks through.
+3. Look and metrics can be changed in settings and the change shows immediately.
 
-## Výsledky M0 (31. 12. 2026)
+## M0 results (31 Dec 2026)
 
-GNOME, RTX 5070 Ti, `vkcube` 2560×1440 na 180Hz monitoru, `maxFramerate 0/1`, DMA-BUF, žádné ztracené buffery.
+GNOME, RTX 5070 Ti, `vkcube` 2560×1440 on a 180 Hz monitor, `maxFramerate 0/1`, DMA-BUF, no lost buffers.
 
-| limit | MangoHud FPS | kmit FPS | chyba | MangoHud 1% low | kmit 1% low |
+| limit | MangoHud FPS | kmit FPS | error | MangoHud 1% low | kmit 1% low |
 |---|---|---|---|---|---|
 | 60 | 60.28 | 59.93 | -0.58 % | 59.8 | 40.2 |
 | 120 | 120.24 | 118.97 | -1.06 % | 117.6 | 48.1 |
 | 180 | 180.07 | 179.08 | -0.55 % | 178.5 | 82.2 |
-| bez limitu | 2617.52 | 1309.49 | -49.97 % | 492.3 | 451.3 |
+| uncapped | 2617.52 | 1309.49 | -49.97 % | 492.3 | 451.3 |
 
-- Kontrola s `maxFramerate 60/1` při 180 FPS dala 59.97: strop existuje a `0/1` ho vypíná.
-- Overlay nad fullscreen Wayland oknem je vidět a propustil 3 ze 3 kliků.
-- CPU kmit nejvýš 0,2 % jednoho jádra (jen měření, bez overlaye).
+- A control run with `maxFramerate 60/1` at 180 FPS gave 59.97: the cap exists and `0/1` disables it.
+- The overlay over a fullscreen Wayland window was visible and passed 3 of 3 clicks through.
+- kmit used at most 0.2 % of one CPU core (measurement only, no overlay).
 
-### Omezení
+### Limits
 
-- **kmit ukazuje zobrazené FPS, ne vykreslené.** Nad obnovovací frekvencí monitoru počítá méně než MangoHud. Žádný přepočítávací koeficient se nepoužívá.
-- **1% low je jen přibližné.** Časová značka vzniká, když snímek zaznamená kompozitor, ne když ho hra odevzdá. MangoHud při 120 FPS vidí p99 8,4 ms, kmit 11,7 ms; zdržení kompozitoru dělají dvojice dlouhý/krátký interval (např. 37 + 1 ms) a občas sloučí dva snímky. Čas commitu hry kmit nedostává, takže poctivá oprava neexistuje. 1% low proto není v žádném presetu, je to volitelná metrika „přibl.".
-- **Graf ukazuje rozestupy snímků, jak je zaznamenal kompozitor**, včetně jeho chvění, ne frametime uvnitř hry.
-- Skutečná hra zatím otestovaná není.
+- **kmit shows displayed FPS, not rendered FPS.** Above the monitor's refresh rate it counts fewer frames than MangoHud. No correction factor is applied.
+- **1% low is only approximate.** A timestamp is taken when the compositor records the frame, not when the game submits it. At 120 FPS MangoHud sees a p99 of 8.4 ms, kmit 11.7 ms; compositor delays produce long/short interval pairs (for example 37 + 1 ms) and sometimes merge two frames. kmit never receives the game's commit time, so there is no honest fix. 1% low is therefore in no preset; it is an optional metric marked approximate.
+- **The graph shows the gaps between frames as the compositor recorded them**, including its jitter, not the frametime inside the game.
+- No real game has been tested yet.
 
-## Jak se FPS změří
+## How FPS is measured
 
-| Metoda | Zásah do hry | Verdikt |
+| Method | Touches the game | Verdict |
 |---|---|---|
-| Vulkan layer / `LD_PRELOAD` (MangoHud) | ano, nutný restart hry | ne |
-| eBPF uprobes na funkce ovladače | breakpoint v kódu hry, nutný root | ne, riziko u anticheatu |
-| **ScreenCast portál + PipeWire** | **žádný** | **ano** |
+| Vulkan layer / `LD_PRELOAD` (MangoHud) | yes, needs a game restart | no |
+| eBPF uprobes on driver functions | breakpoint in the game's code, needs root | no, anticheat risk |
+| **ScreenCast portal + PipeWire** | **not at all** | **yes** |
 
-Kompozitor pošle snímek pokaždé, když okno překreslí obsah. Obraz nečteme, počítáme jen časové značky. Je to stejná cesta jako u OBS.
+The compositor sends a frame every time the window redraws. The picture is never read; only timestamps are counted. OBS uses the same path.
 
-**Ověřeno ve zdrojácích Mutteru 51.2 (tvoje verze):**
-- Snímek vzniká při commitu okna s novým obsahem, ne podle obnovovací frekvence monitoru.
-- Streamy oken mají výchozí strop **60 FPS**. Rozsah ale začíná na `0/1` a tato hodnota limit vypíná, takže ji musíme vyjednat. Bez toho by appka u 180Hz monitoru lhala.
-- Kurzor umí vyvolat falešné snímky, proto režim kurzoru `Hidden`.
+**Verified in the Mutter 51.2 sources:**
+- A frame is produced when the window commits new content, not at the monitor's refresh rate.
+- Window streams have a default cap of **60 FPS**. The range starts at `0/1`, and that value disables the limit, so it has to be negotiated. Without it the app would lie on a 180 Hz monitor.
+- The cursor can cause false frames, hence cursor mode `Hidden`.
 
-### Nevýhody ScreenCast/PipeWire
+### Drawbacks of ScreenCast/PipeWire
 
-| Nevýhoda | Dopad | Co s tím |
+| Drawback | Effect | Response |
 |---|---|---|
-| Vidí jen snímky, které dorazí do kompozitoru | bez V-Syncu může hra renderovat 300 FPS a kmit ukáže méně | štítek „zobrazené FPS“, rozsah změří M0 |
-| Frametime je čas příchodu do kompozitoru, ne čas uvnitř hry | graf a 1% low jsou o něco méně přesné než u MangoHudu | porovnat v M0 |
-| Každý snímek se kopíruje na GPU | malá ztráta výkonu, roste s rozlišením a FPS | DMA-BUF, změřit |
-| Chování závisí na kompozitoru | jiný desktop může mít jiný strop FPS | test na každém desktopu |
-| Portál neprozradí PID ani polohu okna | CPU/GPU jen za celý systém, overlay drží monitor | přijmout |
-| Výběr okna při každém spuštění, systém ukazuje ikonu sdílení | jeden klik navíc | přijmout, je to požadované UX |
+| Only frames that reach the compositor are seen | without V-Sync a game may render 300 FPS and kmit shows less | label it "displayed FPS"; M0 measures the range |
+| Frametime is the arrival time at the compositor, not time inside the game | graph and 1% low are less precise than MangoHud's | compared in M0 |
+| Every frame is copied on the GPU | small performance cost, grows with resolution and FPS | DMA-BUF, measure it |
+| Behaviour depends on the compositor | another desktop may have another FPS cap | test each desktop |
+| The portal reveals neither PID nor window position | CPU/GPU are system wide, the overlay sticks to a monitor | accept |
+| A window pick on every launch, the system shows a sharing icon | one extra click | accept, it is the wanted UX |
 
-Okno, které nic nepřekresluje, ukáže `–`, ne 0. Na rychlou kontrolu FPS to stačí; na přesný benchmark zůstává lepší MangoHud.
+A window that redraws nothing shows `–`, not 0. That is enough for a quick FPS check; MangoHud remains better for precise benchmarks.
 
 ## UX
 
 ```
-kmit  →  [systémový výběr okna]  →  overlay  →  konec při zavření okna
+kmit  →  [system window picker]  →  overlay  →  ends when the window closes
 ```
 
-- `kmit`: rovnou výběr okna. `kmit settings`: nastavení. `kmit stop`: konec. Obojí má i položku v menu aplikací.
-- Tray ikona, pokud ji desktop podporuje (na GNOME jen s rozšířením).
-- Zrušený výběr appku tiše ukončí. Zavřená hra ukončí i overlay.
+- `kmit`: straight to the window picker. `kmit settings`: settings. `kmit stop`: quit. Both also get an application menu entry.
+- A tray icon where the desktop supports it (on GNOME only with an extension).
+- A cancelled pick exits quietly. Closing the game closes the overlay.
 
 ```
- Minimal      Kompakt                  Plný
+ Minimal      Compact                  Full
  ┌─────┐      ┌───────────────────┐    ┌──────────────────────┐
  │ 144 │      │ 144 FPS   6.9 ms  │    │ 144 FPS       6.9 ms │
  └─────┘      │ GPU 87%   CPU 34% │    │ ▁▂▁▁▃▁▁▂▁▁▇▁▁▂▁▁     │
@@ -87,133 +89,126 @@ kmit  →  [systémový výběr okna]  →  overlay  →  konec při zavření o
                                        └──────────────────────┘
 ```
 
-### Nastavení: tmavé bento, styl Linear
+### Settings: dark bento, Linear style
 
-Celé nastavení je jedna obrazovka z dlaždic, bez postranního panelu a stránek. Velikost dlaždice odpovídá důležitosti. Největší je **skutečný overlay 1:1**, kreslený stejným kódem jako nad hrou, a dá se v něm přímo klikat.
+The whole settings window is one screen of tiles, with no sidebar or pages. A tile's size matches its importance. The largest is the **real overlay at 1:1**, drawn by the same code as over the game, and it can be clicked directly.
 
 ```
-┌ Kmit ─────────────── Minimal  Kompakt  Plný  Vlastní ─── ↶  ✕ ┐
+┌ Kmit ────────────── Minimal  Compact  Full  Custom ──── ↶  ✕ ┐
 │ ┌───────────────────────────────────────┐ ┌─────────────────┐ │
 │ │                                       │ │ GPU             │ │
 │ │     144 FPS            6.9 ms         │ │                 │ │
-│ │     1% low 118                        │ │ Vytížení     ●  │ │
-│ │     ▁▂▁▁▃▁▁▂▁▁▇▁▁▂▁▁                  │ │ Teplota      ●  │ │
-│ │   ┃ GPU  87%   64°C            ┃ ⠿    │ │ Spotřeba     ○  │ │
+│ │     1% low 118                        │ │ Load         ●  │ │
+│ │     ▁▂▁▁▃▁▁▂▁▁▇▁▁▂▁▁                  │ │ Temperature  ●  │ │
+│ │   ┃ GPU  87%   64°C            ┃ ⠿    │ │ Power        ○  │ │
 │ │     CPU  34%   58°C                   │ │ VRAM         ○  │ │
 │ │                                       │ │                 │ │
-│ │ tmavé  světlé  obrázek                │ │ Odebrat řádek   │ │
+│ │ dark  light  image                    │ │ Remove row      │ │
 │ └───────────────────────────────────────┘ └─────────────────┘ │
 │ ┌─────────────────┐ ┌───────────────────┐ ┌─────────────────┐ │
-│ │ Umístění        │ │ Vzhled            │ │ Přidat          │ │
-│ │ ┌─────────┐┌──┐ │ │ Velikost       16 │ │ RAM             │ │
-│ │ │▪        ││  │ │ │ Průhlednost  80 % │ │ Průměr FPS      │ │
-│ │ └─────────┘└──┘ │ │ Rohy         4 px │ │                 │ │
-│ │ Odsazení  16 px │ │ Barvy        ▪ ▪ ▪│ │ Interval 250 ms │ │
+│ │ Position        │ │ Appearance        │ │ Add             │ │
+│ │ ┌─────────┐┌──┐ │ │ Size           16 │ │ RAM             │ │
+│ │ │▪        ││  │ │ │ Opacity      80 % │ │ Average FPS     │ │
+│ │ └─────────┘└──┘ │ │ Corners      4 px │ │                 │ │
+│ │ Margin    16 px │ │ Colours      ▪ ▪ ▪│ │ Interval 250 ms │ │
 │ └─────────────────┘ └───────────────────┘ └─────────────────┘ │
 └───────────────────────────────────────────────────────────────┘
 ```
 
-| Dlaždice | Co dělá |
+| Tile | What it does |
 |---|---|
-| **Náhled** | klik vybere řádek, tažení za `⠿` nebo `Alt+↑/↓` mění pořadí |
-| **Vybraný řádek** | jen volby vybrané věci (FPS: prahy a barvy; graf: rozsah a výška; GPU: která karta) |
-| **Umístění** | mapa monitorů ve skutečném rozložení, klik na roh nebo hranu přesune overlay |
-| **Vzhled** | font, velikost, průhlednost, rohy, barvy celku |
-| **Přidat** | nepoužité metriky a interval aktualizace |
+| **Preview** | click selects a row; dragging `⠿` or `Alt+↑/↓` reorders |
+| **Selected row** | only the options of the selection (FPS: thresholds and colours; graph: range and height; GPU: which card) |
+| **Position** | map of the monitors in their real layout; click a corner or edge to move the overlay |
+| **Appearance** | font, size, opacity, corners, overall colours |
+| **Add** | unused metrics and the update interval |
 
-Bez výběru ukazuje pravá dlaždice prahy FPS. Změny platí hned, `Ctrl+Z` je vrací, tlačítko Uložit není. Změna presetu ho přepne na Vlastní a původní zůstane. Náhled používá živé hodnoty CPU a GPU; FPS bere z běžícího měření, jinak z dat s popiskem „ukázka“.
+With nothing selected the right tile shows the FPS thresholds. Changes apply at once, `Ctrl+Z` undoes them, there is no Save button. Changing a preset turns it into Custom and keeps the original. The preview uses live CPU and GPU values; FPS comes from a running measurement, otherwise from data labelled "sample".
 
-#### Vizuální pravidla
+#### Visual rules
 
-| Prvek | Hodnota |
+| Element | Value |
 |---|---|
-| Pozadí / dlaždice | `#0A0B0D` / `#111316` |
-| Linky | 1 px `#22252A`, bez stínů |
-| Text / vedlejší text | `#E8E9EB` / `#8C9199` |
-| Akcent | `#8FB4D9`, jen výběr, fokus a zapnutý stav |
-| Rohy | dlaždice 10 px, prvky 6 px |
-| Rozestupy | násobky 4 px, mezi dlaždicemi 12 px |
-| Písmo UI | Inter 13 px, nadpis dlaždice 13 px medium |
-| Písmo overlaye | úzké, číslice stejné šířky; kandidát IBM Plex Sans Condensed |
+| Background / tiles | `#0A0B0D` / `#111316` |
+| Lines | 1 px `#22252A`, no shadows |
+| Text / secondary text | `#E8E9EB` / `#8C9199` |
+| Accent | `#8FB4D9`, only selection, focus and the on state |
+| Corners | tiles 10 px, controls 6 px |
+| Spacing | multiples of 4 px, 12 px between tiles |
+| UI font | Inter 13 px, tile title 13 px medium |
+| Overlay font | narrow, equal-width digits; candidate IBM Plex Sans Condensed |
 
-- **Overlay:** téměř černý podklad, lomeně bílý text. Barva se objeví, jen když FPS klesne pod práh.
-- **Z Linearu:** hustota, přesné zarovnání, tenké linky, ovládání klávesnicí. Ne fialová záře a gradienty.
-- **Bento s mírou:** každá dlaždice něco ovládá. Žádné dekorativní ani marketingové dlaždice, žádná karta v kartě.
-- **Zakázáno:** gradienty, záře, skleněné panely, emoji, ikona u každého nadpisu, slogany, uvítací obrazovka.
-- **Pohyb:** stav prvku do 120 ms, přesun řádku při tažení. Respektuje systémové omezení animací.
-- **Přístupnost:** viditelný fokus, kontrast textu aspoň 4,5:1, stav nikdy jen barvou.
-- **Texty:** krátké názvy věcí, čeština a angličtina podle systému.
+- **Overlay:** almost black background, off-white text. Colour appears only when FPS drops below a threshold.
+- **From Linear:** density, exact alignment, thin lines, keyboard control. Not the purple glow and gradients.
+- **Bento in moderation:** every tile controls something. No decorative or marketing tiles, no card inside a card.
+- **Banned:** gradients, glows, glass panels, emoji, an icon on every heading, slogans, a welcome screen.
+- **Motion:** control state within 120 ms, row movement while dragging. Respects the system's reduced-motion setting.
+- **Accessibility:** visible focus, text contrast at least 4.5:1, state never shown by colour alone.
+- **Copy:** short names of things, in English.
 
-Technicky čisté GTK4 (`relm4`) s vlastním CSS, bez libadwaity, aby okno vypadalo stejně na všech desktopech. V1 je jen tmavá. V úzkém okně se dlaždice skládají pod sebe, náhled zůstává první.
+Technically plain GTK4 (`relm4`) with custom CSS, without libadwaita, so the window looks the same on every desktop. V1 is dark only. In a narrow window the tiles stack, with the preview staying first.
 
-Portál neprozrazuje polohu okna, takže overlay se drží **monitoru**, ne okna. U fullscreen her v tom není rozdíl.
+The portal does not reveal the window's position, so the overlay sticks to a **monitor**, not a window. For fullscreen games there is no difference.
 
-## Architektura
+## Architecture
 
 ```
-portál (ashpd) → PipeWire → FrameStats ┐
+portal (ashpd) → PipeWire → FrameStats ┐
 NVML / amdgpu / Intel, /proc, hwmon ───┼→ renderer → X11 | layer-shell
-config.toml (sleduje změny) ───────────┘
+config.toml (watched for changes) ─────┘
 ```
 
-| Soubor | Úloha |
+| File | Role |
 |---|---|
-| `src/capture.rs` | portál, vyjednání formátu, `SPA_META_Header` |
-| `src/stats.rs` | FPS, frametime, 1% low; čistá logika s testy |
-| `src/sensors/{nvidia,amd,intel,cpu}.rs` | metriky; nedostupná se skryje |
-| `src/render.rs` | kreslení overlaye (`tiny-skia`, `cosmic-text`) |
-| `src/overlay/{x11,layer_shell}.rs` | zobrazení, jedno rozhraní pro oba backendy |
-| `src/config.rs` | `~/.config/kmit/config.toml`, presety |
-| `src/settings/{canvas,inspector,placement}.rs` | náhled s výběrem řádků, volby vybrané věci, mapa monitorů |
+| `src/capture.rs` | portal, format negotiation, `SPA_META_Header` |
+| `src/stats.rs` | FPS, frametime, 1% low; pure logic with tests |
+| `src/sensors/{nvidia,amd,intel,cpu}.rs` | metrics; an unavailable one is hidden |
+| `src/render.rs` | drawing the overlay (`tiny-skia`, `cosmic-text`) |
+| `src/overlay/{x11,layer_shell}.rs` | display, one interface for both backends |
+| `src/config.rs` | `~/.config/kmit/config.toml`, presets |
+| `src/settings/{canvas,inspector,placement}.rs` | preview with row selection, options of the selection, monitor map |
 
-- **Capture:** vyžádat DMA-BUF, aby se obraz nekopíroval do RAM. Buffer hned vracet. Zahodit první, poškozené a prázdné snímky.
-- **Overlay:** desktop s layer-shell (KDE, Hyprland, niri, Sway) použije vrstvu `overlay`. GNOME ho nemá, tam použijeme XWayland okno `override-redirect`, které Mutter drží ve vlastní vrstvě. Prázdná vstupní oblast propouští kliky.
-- **Překreslování:** text 4× za sekundu, graf nejvýš 10×.
+- **Capture:** request DMA-BUF so the picture is not copied to RAM. Return buffers immediately. Discard the first, corrupted and empty frames.
+- **Overlay:** desktops with layer-shell (KDE, Hyprland, niri, Sway) use the `overlay` layer. GNOME lacks it, so there an XWayland `override-redirect` window is used, which Mutter keeps in its own layer. An empty input region lets clicks through.
+- **Redraw:** text 4 times a second, graph at most 10.
 
-### Podpora
+### Support
 
-| Prostředí | v1 |
+| Environment | v1 |
 |---|---|
-| GNOME (Wayland) | ano, otestováno |
-| KDE, Hyprland, niri (Wayland) | cíl v1, zatím neotestováno na živé session |
-| Sway a další wlroots | mělo by fungovat, neotestováno |
-| NVIDIA | ano, otestováno |
-| AMD | čtení senzorů otestováno na tvém iGPU |
-| Intel | jen podle dokumentace, neotestováno |
-| Čistá X11 session, gamescope session | až v2 |
+| GNOME (Wayland) | yes, tested |
+| KDE, Hyprland, niri (Wayland) | v1 target, not yet tested in a live session |
+| Sway and other wlroots | should work, untested |
+| NVIDIA | yes, tested |
+| AMD | sensor reading tested on an iGPU |
+| Intel | from documentation only, untested |
+| Pure X11 session, gamescope session | v2 |
 
-## Milníky
+## Milestones
 
-- **M0, ověření (rozhoduje o zbytku):** CLI vypisuje FPS vybraného okna. Porovnat s MangoHudem na `vkcube` a jedné hře při 60/120/180 FPS. Ověřit i overlay nad fullscreen oknem. **Pokud neprojde ±3 %, práce se zastaví a přijdu s čísly a návrhem.**
-- **M1:** overlay na GNOME, preset Kompakt, senzory NVIDIA a CPU.
-- **M2:** layer-shell, AMD a Intel, zbylé presety, graf.
-- **M3a:** kostra okna nastavení. Pošlu screenshot a **počkám na tvoje OK**, než se dodělá zbytek.
-- **M3b:** celé nastavení, `.desktop` soubor, ikona, README, PKGBUILD.
+- **M0, verification (decides the rest):** a CLI prints the FPS of the picked window. Compare with MangoHud on `vkcube` and one game at 60/120/180 FPS. Also verify the overlay over a fullscreen window. **If ±3 % is not met, work stops and the numbers and a proposal are reported.**
+- **M1:** overlay on GNOME, Compact preset, NVIDIA and CPU sensors.
+- **M2:** layer-shell, AMD and Intel, remaining presets, graph.
+- **M3a:** settings window skeleton. A screenshot is sent and **the owner's approval is awaited** before the rest is built.
+- **M3b:** complete settings, `.desktop` file, icon, README, PKGBUILD.
 
-**Mimo v1:** limit FPS, logování do CSV, CPU jen pro danou hru (portál neposkytuje PID), spotřeba CPU ve wattech (na tvém kernelu jen pro root).
+**Not in v1:** FPS limiting, CSV logging, per-game CPU use (the portal gives no PID), CPU power in watts (root only on this kernel).
 
-## Rizika
+## Risks
 
-| Riziko | Řešení |
+| Risk | Response |
 |---|---|
-| NVIDIA nevyjedná DMA-BUF | zkusit další modifikátory; sdílená paměť jen jako záloha s varováním |
-| Overlay pravděpodobně vypne přímý výstup hry na monitor | změřit dopad a uvést v README; platí to nejspíš pro každý externí overlay |
-| Fullscreen hra překryje XWayland overlay | odhalí M0; náhradou je malé rozšíření GNOME Shellu |
-
-## Postup po schválení
-
-1. Založit `~/Projects/kmit` jako lokální git repo a přidat ho do Orcy. Nic se nepublikuje.
-2. Jeden worker udělá M0 a nahlásí čísla, po úspěchu pokračuje až k M3a, kde čeká na schválení vzhledu. Spec uloží jako `SPEC.md`.
-3. Zkontroluju výsledek a pošlu důkaz sem do chatu.
-4. Doplním do `SOUL.md`, že projekty zakládám v `~/Projects` a pojmenovávám je podle slovanských slov.
+| NVIDIA does not negotiate DMA-BUF | try more modifiers; shared memory only as a fallback with a warning |
+| The overlay probably disables the game's direct scanout | measure the effect and state it in the README; likely true of any external overlay |
+| A fullscreen game covers the XWayland overlay | M0 would reveal it; the fallback is a small GNOME Shell extension |
 
 ## Verification
 
-- `cargo test`: statistiky na umělých časových řadách (stabilní 60/180 FPS, záseky, pauza), config, chybějící senzory.
-- `cargo clippy -- -D warnings` a release build.
-- Ruční test na GNOME s MangoHudem vedle: tabulka FPS při 60/120/180, okno i fullscreen, hra přes Proton i nativní.
-- Nastavení jen klávesnicí, kontrast, úzké okno; náhled musí odpovídat overlayi nad hrou.
-- Klik skrz overlay, změna velikosti okna, zavření hry, zrušený výběr.
-- Dopad: FPS hry s kmit a bez něj, spotřeba CPU samotného kmit (cíl pod 1 % celkem).
-- Spuštění v KDE, Hyprlandu a niri. Vyžaduje přihlášení do jiné session, takže tady tě poprosím o pomoc.
-- Důkaz: screenshoty overlaye a nastavení plus naměřená tabulka.
+- `cargo test`: statistics on synthetic time series (steady 60/180 FPS, stutters, a pause), config, missing sensors.
+- `cargo clippy -- -D warnings` and a release build.
+- Manual test on GNOME next to MangoHud: FPS table at 60/120/180, windowed and fullscreen, a Proton game and a native one.
+- Settings by keyboard only, contrast, a narrow window; the preview must match the overlay over a game.
+- Click through the overlay, window resize, game close, cancelled pick.
+- Impact: game FPS with and without kmit, kmit's own CPU use (target under 1 % total).
+- Running on KDE, Hyprland and niri. Needs a login into another session.
+- Evidence: screenshots of the overlay and settings plus the measured table.

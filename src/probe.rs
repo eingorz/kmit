@@ -12,7 +12,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 
 use crate::capture::{self, Event, Portal};
-use crate::stats::{monotonic_ns, FrameStats};
+use crate::stats::{FrameStats, monotonic_ns};
 
 pub fn run(args: &[String]) -> Result<()> {
     let dir: Option<PathBuf> = args
@@ -34,7 +34,11 @@ pub fn run(args: &[String]) -> Result<()> {
             None => return Ok(()),
         },
     };
-    let node_id = portal.as_ref().map(|p| p.node_id).or(node).context("no node")?;
+    let node_id = portal
+        .as_ref()
+        .map(|p| p.node_id)
+        .or(node)
+        .context("no node")?;
     let connect = || -> Result<OwnedFd> {
         match &portal {
             Some(p) => runtime.block_on(p.pipewire_fd()),
@@ -58,15 +62,17 @@ pub fn run(args: &[String]) -> Result<()> {
     };
     let stats = Arc::new(Mutex::new((FrameStats::new(), 0u64)));
     let shared = stats.clone();
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(1));
-        let s = shared.lock().unwrap();
-        match s.0.reading(monotonic_ns()) {
-            Some(r) => println!(
-                "fps {:7.1}  frametime {:6.2} ms  1% low {:7.1}  missed {}",
-                r.fps, r.frametime_ms, r.low_1pct_fps, s.1
-            ),
-            None => println!("fps       -"),
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let s = shared.lock().unwrap();
+            match s.0.reading(monotonic_ns()) {
+                Some(r) => println!(
+                    "fps {:7.1}  frametime {:6.2} ms  1% low {:7.1}  missed {}",
+                    r.fps, r.frametime_ms, r.low_1pct_fps, s.1
+                ),
+                None => println!("fps       -"),
+            }
         }
     });
 
@@ -93,7 +99,11 @@ pub fn run(args: &[String]) -> Result<()> {
             dmabuf,
         } => println!(
             "format {width}x{height}, maxFramerate {num}/{denom}, {}",
-            if dmabuf { "DMA-BUF" } else { "shared memory (fallback)" }
+            if dmabuf {
+                "DMA-BUF"
+            } else {
+                "shared memory (fallback)"
+            }
         ),
         Event::Frame { pts_ns, seq } => {
             let mut s = shared.lock().unwrap();

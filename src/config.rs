@@ -37,7 +37,6 @@ pub enum Preset {
 }
 
 impl Preset {
-    #[cfg_attr(not(test), expect(dead_code))]
     pub const ALL: [Preset; 4] = [Self::Minimal, Self::Compact, Self::Full, Self::Custom];
 
     /// Built-in rows; `None` for `Custom`, whose rows come from the file.
@@ -196,7 +195,9 @@ impl Watcher {
     }
 
     fn mtime(&self) -> Option<SystemTime> {
-        std::fs::metadata(&self.path).and_then(|m| m.modified()).ok()
+        std::fs::metadata(&self.path)
+            .and_then(|m| m.modified())
+            .ok()
     }
 
     fn reload(&mut self) {
@@ -248,11 +249,13 @@ mod tests {
     #[test]
     fn no_preset_contains_the_1pct_low() {
         for preset in Preset::ALL {
-            assert!(!preset
-                .rows()
-                .unwrap_or_default()
-                .concat()
-                .contains(&Metric::Low1));
+            assert!(
+                !preset
+                    .rows()
+                    .unwrap_or_default()
+                    .concat()
+                    .contains(&Metric::Low1)
+            );
         }
     }
 

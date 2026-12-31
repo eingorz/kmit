@@ -5,14 +5,8 @@ use std::ffi::c_void;
 
 use khronos_egl as egl;
 
-type QueryModifiers = unsafe extern "system" fn(
-    *mut c_void,
-    i32,
-    i32,
-    *mut u64,
-    *mut u32,
-    *mut i32,
-) -> u32;
+type QueryModifiers =
+    unsafe extern "system" fn(*mut c_void, i32, i32, *mut u64, *mut u32, *mut i32) -> u32;
 
 /// `DRM_FORMAT_MOD_INVALID`: an implicit, driver-chosen layout.
 const MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
@@ -38,7 +32,14 @@ fn query(fourcc: u32) -> Option<Vec<u64>> {
     let mut count = 0;
     // SAFETY: a zero-sized query only writes `count`.
     let ok = unsafe {
-        query(dpy, format, 0, std::ptr::null_mut(), std::ptr::null_mut(), &mut count)
+        query(
+            dpy,
+            format,
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut count,
+        )
     };
     if ok == 0 || count <= 0 {
         return None;
@@ -46,7 +47,14 @@ fn query(fourcc: u32) -> Option<Vec<u64>> {
     let mut mods = vec![0u64; count as usize];
     // SAFETY: `mods` holds `count` entries.
     let ok = unsafe {
-        query(dpy, format, count, mods.as_mut_ptr(), std::ptr::null_mut(), &mut count)
+        query(
+            dpy,
+            format,
+            count,
+            mods.as_mut_ptr(),
+            std::ptr::null_mut(),
+            &mut count,
+        )
     };
     (ok != 0).then(|| {
         mods.truncate(count as usize);

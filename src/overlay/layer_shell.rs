@@ -1,25 +1,25 @@
 //! `zwlr_layer_shell_v1` overlay layer (KDE, Hyprland, niri, Sway).
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, Region},
     output::{OutputHandler, OutputState},
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
     shell::{
+        WaylandSurface,
         wlr_layer::{
             Anchor as Edge, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler,
             LayerSurface, LayerSurfaceConfigure,
         },
-        WaylandSurface,
     },
-    shm::{slot::SlotPool, Shm, ShmHandler},
+    shm::{Shm, ShmHandler, slot::SlotPool},
 };
 use tiny_skia::Pixmap;
 use wayland_client::{
+    Connection, EventQueue, QueueHandle,
     globals::registry_queue_init,
     protocol::{wl_output, wl_shm, wl_surface},
-    Connection, EventQueue, QueueHandle,
 };
 
 use super::Overlay;
@@ -177,7 +177,12 @@ impl Overlay for LayerOverlay {
         canvas.fill(0);
         let rows = canvas.chunks_mut(bw as usize * 4);
         for (out, row) in rows.zip(pixmap.data().chunks(pixmap.width() as usize * 4)) {
-            for (o, p) in out.as_chunks_mut::<4>().0.iter_mut().zip(row.as_chunks::<4>().0) {
+            for (o, p) in out
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(row.as_chunks::<4>().0)
+            {
                 *o = [p[2], p[1], p[0], p[3]];
             }
         }

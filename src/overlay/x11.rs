@@ -4,18 +4,17 @@
 use anyhow::{Context, Result};
 use tiny_skia::Pixmap;
 use x11rb::connection::Connection;
+use x11rb::protocol::Event;
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
 use x11rb::protocol::xproto::{
-    AtomEnum, ClipOrdering, ColormapAlloc, ConfigureWindowAux, ConnectionExt as _,
-    CreateGCAux, CreateWindowAux, EventMask, ImageFormat, PropMode, StackMode, VisualClass,
-    WindowClass,
+    AtomEnum, ClipOrdering, ColormapAlloc, ConfigureWindowAux, ConnectionExt as _, CreateGCAux,
+    CreateWindowAux, EventMask, ImageFormat, PropMode, StackMode, VisualClass, WindowClass,
 };
-use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
-use super::{position, Overlay};
+use super::{Overlay, position};
 use crate::config::Placement;
 
 pub struct X11Overlay {
@@ -71,8 +70,16 @@ impl X11Overlay {
             b"kmit overlay",
         )?;
         // An empty input region lets every click through.
-        conn.shape_rectangles(SO::SET, SK::INPUT, ClipOrdering::UNSORTED, window, 0, 0, &[])?
-            .check()?;
+        conn.shape_rectangles(
+            SO::SET,
+            SK::INPUT,
+            ClipOrdering::UNSORTED,
+            window,
+            0,
+            0,
+            &[],
+        )?
+        .check()?;
         let gc = conn.generate_id()?;
         conn.create_gc(gc, window, &CreateGCAux::new())?;
         conn.flush()?;
@@ -151,7 +158,9 @@ impl Overlay for X11Overlay {
         self.image.extend(
             pixmap
                 .data()
-                .as_chunks::<4>().0.iter()
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .flat_map(|p| [p[2], p[1], p[0], p[3]]),
         );
         if !self.mapped {
@@ -181,21 +190,15 @@ impl Overlay for X11Overlay {
         let (_, _, width, height) = self.geometry;
         let reply = self
             .conn
-            .get_image(
-                ImageFormat::Z_PIXMAP,
-                self.window,
-                0,
-                0,
-                width,
-                height,
-                !0,
-            )?
+            .get_image(ImageFormat::Z_PIXMAP, self.window, 0, 0, width, height, !0)?
             .reply()?;
         let mut pixmap =
             Pixmap::new(width.into(), height.into()).context("empty overlay window")?;
         for (out, p) in pixmap
             .data_mut()
-            .as_chunks_mut::<4>().0.iter_mut()
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
             .zip(reply.data.as_chunks::<4>().0)
         {
             out.copy_from_slice(&[p[2], p[1], p[0], p[3]]);

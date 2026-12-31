@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use super::{drm_devices, hwmon, read_number, Sample};
+use super::{Sample, drm_devices, hwmon, read_number};
 
 pub struct Intel {
     hwmon: Option<PathBuf>,

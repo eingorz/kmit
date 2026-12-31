@@ -10,9 +10,9 @@ use anyhow::{Context, Result};
 
 use crate::capture::{self, Event, Portal};
 use crate::config::{self, Metric};
-use crate::render::{Data, Renderer, GRAPH_SPAN_NS};
+use crate::render::{Data, GRAPH_SPAN_NS, Renderer};
 use crate::sensors::Sensors;
-use crate::stats::{monotonic_ns, FrameStats};
+use crate::stats::{FrameStats, monotonic_ns};
 use crate::{ipc, overlay};
 
 const TICK: Duration = Duration::from_millis(100);
@@ -122,13 +122,14 @@ fn display(
         overlay.pump()?;
 
         if let Some(path) = &options.dump
-            && started.elapsed() > Duration::from_secs(4) {
-                let pixmap = overlay
-                    .capture()?
-                    .context("this backend cannot read its window back")?;
-                pixmap.save_png(path)?;
-                break;
-            }
+            && started.elapsed() > Duration::from_secs(4)
+        {
+            let pixmap = overlay
+                .capture()?
+                .context("this backend cannot read its window back")?;
+            pixmap.save_png(path)?;
+            break;
+        }
         std::thread::sleep(TICK);
     }
     Ok(())

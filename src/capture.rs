@@ -1,22 +1,22 @@
 //! Window capture: the ScreenCast portal picks a window, PipeWire delivers one
 //! buffer per redraw. Only the buffer timestamps are used.
 
-use std::os::fd::OwnedFd;
 use std::cell::{Cell, RefCell};
+use std::os::fd::OwnedFd;
 use std::rc::Rc;
 
 use anyhow::{Context as _, Result};
 use ashpd::desktop::{
-    screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType},
     Session,
+    screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType},
 };
 use pipewire as pw;
 use pw::spa;
 use spa::buffer::meta::{MetaHeader, MetaHeaderFlags};
+use spa::param::ParamType;
 use spa::param::format::{FormatProperties, MediaSubtype, MediaType};
 use spa::param::video::{VideoFormat, VideoInfoRaw};
-use spa::param::ParamType;
-use spa::pod::{object, property, Object, Pod, Property, PropertyFlags, Value};
+use spa::pod::{Object, Pod, Property, PropertyFlags, Value, object, property};
 use spa::utils::{Choice, ChoiceEnum, ChoiceFlags, Fraction, Id, Rectangle, SpaTypes};
 
 /// An open portal session. Dropping it stops the screen cast.
@@ -48,7 +48,7 @@ impl Portal {
         {
             Ok(streams) => streams,
             Err(ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled)) => {
-                return Ok(None)
+                return Ok(None);
             }
             Err(e) => return Err(e.into()),
         };
@@ -162,9 +162,7 @@ pub fn run(
                 *loop_error.borrow_mut() = Some(e);
                 loop_state.quit();
             }
-            pw::stream::StreamState::Unconnected
-                if old != pw::stream::StreamState::Unconnected =>
-            {
+            pw::stream::StreamState::Unconnected if old != pw::stream::StreamState::Unconnected => {
                 loop_state.quit()
             }
             _ => {}
@@ -206,8 +204,7 @@ pub fn run(
                     .map(|h| (h.pts(), h.seq(), h.flags()));
                 let usable = buffer.datas_mut().first().is_some_and(|d| {
                     let chunk = d.chunk();
-                    chunk.size() > 0
-                        && !chunk.flags().contains(spa::buffer::ChunkFlags::CORRUPTED)
+                    chunk.size() > 0 && !chunk.flags().contains(spa::buffer::ChunkFlags::CORRUPTED)
                 });
                 let event = match header {
                     Some((pts, seq, flags))
@@ -279,9 +276,18 @@ fn format_param(format: VideoFormat, modifiers: Option<Vec<u64>>, max_fps: u32) 
             Choice,
             Range,
             Rectangle,
-            Rectangle { width: 1920, height: 1080 },
-            Rectangle { width: 1, height: 1 },
-            Rectangle { width: 16384, height: 16384 }
+            Rectangle {
+                width: 1920,
+                height: 1080
+            },
+            Rectangle {
+                width: 1,
+                height: 1
+            },
+            Rectangle {
+                width: 16384,
+                height: 16384
+            }
         ),
         property!(
             FormatProperties::VideoFramerate,
@@ -290,12 +296,18 @@ fn format_param(format: VideoFormat, modifiers: Option<Vec<u64>>, max_fps: u32) 
             Fraction,
             Fraction { num: 0, denom: 1 },
             Fraction { num: 0, denom: 1 },
-            Fraction { num: 1000, denom: 1 }
+            Fraction {
+                num: 1000,
+                denom: 1
+            }
         ),
         property!(
             FormatProperties::VideoMaxFramerate,
             Fraction,
-            Fraction { num: max_fps, denom: 1 }
+            Fraction {
+                num: max_fps,
+                denom: 1
+            }
         ),
     );
     if let Some(mods) = modifiers {

@@ -8,13 +8,15 @@ mod overlaytest;
 mod probe;
 mod render;
 mod sensors;
+mod settings;
 mod stats;
 
 use std::path::PathBuf;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 
 const USAGE: &str = "usage: kmit           pick a window and show its FPS
+       kmit settings  open the settings window
        kmit stop      close the overlay";
 
 fn main() -> Result<()> {
@@ -22,12 +24,11 @@ fn main() -> Result<()> {
     match args.first().map(String::as_str) {
         None => app::run(app::Options::default()),
         Some("run") => app::run(options(&args[1..])?),
+        Some("settings") => settings::run(settings_options(&args[1..])?),
         Some("stop") => ipc::stop().map(drop),
         // Development tools.
         Some("probe") => probe::run(&args[1..]),
-        Some("overlay-test") => {
-            overlaytest::run(args.get(1).map_or(Ok(10), |s| s.parse())?)
-        }
+        Some("overlay-test") => overlaytest::run(args.get(1).map_or(Ok(10), |s| s.parse())?),
         _ => bail!("{USAGE}"),
     }
 }
@@ -41,6 +42,25 @@ fn options(args: &[String]) -> Result<app::Options> {
             "--demo" => options.demo = true,
             "--config" => options.config = args.next().map(PathBuf::from),
             "--dump" => options.dump = args.next().map(PathBuf::from),
+            _ => bail!("{USAGE}"),
+        }
+    }
+    Ok(options)
+}
+
+/// `kmit settings [--config FILE] [--screenshot FILE.png --width N --height N]`
+fn settings_options(args: &[String]) -> Result<settings::Options> {
+    let mut options = settings::Options::default();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let Some(value) = args.next() else {
+            bail!("{USAGE}");
+        };
+        match arg.as_str() {
+            "--config" => options.config = Some(value.into()),
+            "--screenshot" => options.screenshot = Some(value.into()),
+            "--width" => options.width = Some(value.parse()?),
+            "--height" => options.height = Some(value.parse()?),
             _ => bail!("{USAGE}"),
         }
     }

@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{drm_devices, hwmon, read_number, Sample, GIB};
+use super::{GIB, Sample, drm_devices, hwmon, read_number};
 
 pub struct Amd {
     device: PathBuf,
