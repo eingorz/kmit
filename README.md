@@ -13,7 +13,7 @@ readings are real.*
 
 *`kmit settings`. No measurement is running, so FPS, frametime and graph are
 sample data; the other readings are real. Taken on a virtual X server, hence the
-monitor's name.*
+monitor's name. The run history and the shortcuts are below.*
 
 ## Install and run
 
@@ -37,6 +37,31 @@ on the right switches metrics on and off; its order is the order on the overlay.
 
 Settings are stored in `~/.config/kmit/config.toml`. A running overlay follows
 changes to the file at once.
+
+## Shortcuts and comparing
+
+Add these as custom shortcuts in your system's keyboard settings. The settings
+window shows them with the path to copy; Kmit does not register them itself.
+
+| Command | |
+|---|---|
+| `kmit toggle` | pick a window, then hide or show the overlay |
+| `kmit compare` | keep the average FPS as the baseline |
+| `kmit compare clear` | forget the baseline |
+
+With a baseline the overlay shows the average of the last 30 seconds of drawing
+and the change, such as `117 +17 %`. Run `kmit compare` again to replace the
+baseline. It survives restarts and shows its age once it is from an earlier run.
+After changing a graphics setting, play for 30 seconds before reading the number.
+
+![A bar with a comparison against a baseline](docs/bar.png)
+
+*The Bar preset with a baseline three days old, on a virtual X server. FPS comes
+from the synthetic frame source; GPU, CPU and memory are real.*
+
+When a measurement of 30 seconds or more ends, a notification gives the average,
+the length and the share of time under your warning limit. The last 20 runs are
+listed in the settings.
 
 ## How it works
 
@@ -82,7 +107,7 @@ window.
   which process owns the window.
 - The overlay is placed on a monitor, not attached to the window.
 - The system asks which window to measure on every start.
-- No FPS limiter and no logging. MangoHud remains the tool for benchmarks.
+- No FPS limiter and no frame logging. MangoHud remains the tool for benchmarks.
 
 ## Support
 
@@ -92,7 +117,8 @@ window.
 | Applications | `vkcube`, a fullscreen test window; a real game by eye, without measuring | Proton as such, FPS accuracy in real games |
 | GPU | NVIDIA; AMD sensor files on an integrated GPU | AMD graphics cards, Intel |
 | Settings window | mouse and keyboard on a virtual X server | screen readers, more than one monitor, fractional scaling |
-| Tray icon | menu actions against a test tray host | KDE and other real trays; GNOME shows none without an extension |
+| Tray icon | 0.2.0 menu against a test tray host | the new menu entries, KDE and other real trays; GNOME shows none without an extension |
+| Toggle, compare, summary, bar | synthetic frames on a virtual X server | a real window, a system shortcut on a desktop, layer-shell, a visible notification |
 
 ## Licence
 

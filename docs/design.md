@@ -39,6 +39,37 @@ config.toml (watched) ───────────────────�
 
 A window that is not redrawing shows `–`, not 0.
 
+## Averages, comparing and runs
+
+**A static window.** A gap of 250 ms or more between two frames is a window
+standing still, not a frame rate. It is left out of every average, of the length
+of a run and of the time under the limit. A window that redraws less than four
+times a second therefore counts as standing still; one that redraws a few times
+more often than that, such as a spinner, counts as slow.
+
+**Time under the limit** is judged over stretches of one second of drawing, not
+frame by frame: compositor timestamps come in uneven pairs that would count half
+the frames at a 60 FPS cap as under 60.
+
+**Comparing.** `kmit compare` keeps the average as the baseline; again replaces
+it; `kmit compare clear` removes it. The average is over the last 30 seconds of
+drawing and needs 10. With fewer, no number is given and the overlay shows how
+many seconds there are. There is one baseline, in
+`~/.local/state/kmit/baseline.toml`, because the portal gives no game name. It
+is kept until cleared; one saved by an earlier run is shown with its age.
+
+The comparison takes the place of the average FPS line, if that is on, else it
+is added at the end. The sign carries the direction; there is no colour.
+
+**Runs.** A run ends when the window closes or Kmit is stopped. From 30 seconds
+of drawing it is kept (the last 20, in `runs.toml`) and, unless switched off,
+reported by one notification through `org.freedesktop.Notifications`. A failure
+there is ignored. There is no 1% low in it, see below.
+
+**One instance.** Commands reach the running instance through a unix socket in
+`XDG_RUNTIME_DIR`; a lock file keeps two key presses from starting two. A toggle
+while the picker is open does nothing.
+
 ## Measurements
 
 GNOME, RTX 5070 Ti, `vkcube` at 2560×1440 on a 180 Hz monitor,
@@ -112,6 +143,15 @@ they change; an FPS of 1000 or more widens a small overlay.
   what is shown stays in `rows`.
 - Rows of a 0.1.0 config are read as a sequence and grouped by the same rule.
 
+### Bar
+
+The same groups in the same order, side by side and divided by 1 px lines, with
+the graph short and inline. The Bar preset shows what Full does; a custom layout
+is a bar when the Layout control says so. Each number has the space of its
+widest usual value (four digits for FPS), so nothing moves. A bar wider than the
+monitor less the margins continues on a further row, broken between groups: all
+values stay readable at their size.
+
 ### Look
 
 Window `#0A0A0A`, segmented controls `#000000`, lines `#232323`, text `#EDEDED`,
@@ -122,6 +162,9 @@ gradients, glows or shadows. Below 822 px of width the cells stack.
 GTK CSS has no grid, container queries or line height, so layout is done with
 boxes and size groups, the width is watched in code, and the dotted stage, the
 FPS scale and the colour swatches are drawn with cairo.
+
+The runs and the shortcuts are a third row, below the controls that change the
+overlay.
 
 ## Source layout
 
@@ -134,9 +177,10 @@ FPS scale and the colour swatches are drawn with cairo.
 | `src/overlay/` | the two display backends |
 | `src/config.rs` | the config file and presets |
 | `src/settings/` | the settings window: stage, metric list, FPS limits |
-| `src/tray.rs`, `src/ipc.rs` | tray icon; the socket behind `kmit stop` |
+| `src/tray.rs`, `src/ipc.rs` | tray icon; the socket behind the commands |
+| `src/state.rs`, `src/notify.rs` | baseline and runs; the notification |
 
 ## Not included
 
-FPS limiting, CSV logging, per-game CPU use (no process ID from the portal) and
+FPS limiting, registering system shortcuts, CSV logging, per-game CPU use (no process ID from the portal) and
 CPU power (needs root).

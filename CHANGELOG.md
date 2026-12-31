@@ -1,8 +1,22 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
+- `kmit toggle`, for a system shortcut: picks a window, and after that hides
+  and shows the overlay. Measuring goes on while it is hidden.
+- `kmit compare` keeps the average FPS as a baseline; the overlay then shows the
+  current average and the change in percent. The baseline is kept until
+  `kmit compare clear`.
+- A notification when a measurement ends, and the last 20 runs in the settings.
+- New Bar preset and layout: the overlay on one line.
+- Settings show the commands to bind to shortcuts. The tray menu and the
+  application's menu entry have the new commands.
+- A gap between frames of a quarter of a second or more is no longer counted in
+  any average.
+- `SIGINT` and `SIGTERM` end a measurement properly.
 - New icon, a K built from frametime bars, for the application and the tray.
+- A config file that uses the Bar preset, a bar layout or has notifications
+  switched off cannot be read by 0.2.0.
 
 ## 0.2.0
 
