@@ -105,3 +105,23 @@ pub fn serve(toggle: bool, handle: impl Fn(&str) -> String + Send + 'static) -> 
     });
     Ok(true)
 }
+
+fn settings_focus_file() -> Result<std::fs::File> {
+    std::fs::File::create(path()?.with_extension("focus")).context("cannot create the focus file")
+}
+
+/// Held by the settings window while it has the keyboard focus. The lock goes
+/// with the process, so a crash cannot leave it behind.
+pub fn hold_settings_focus() -> Option<std::fs::File> {
+    let file = settings_focus_file().ok()?;
+    // SAFETY: the descriptor is open for as long as `file` lives.
+    (unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0).then_some(file)
+}
+
+/// Whether the focused window is Kmit's settings.
+pub fn settings_focused() -> bool {
+    settings_focus_file().is_ok_and(|file| {
+        // SAFETY: as above.
+        unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) != 0 }
+    })
+}

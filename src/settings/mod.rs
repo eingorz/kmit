@@ -15,7 +15,7 @@ use anyhow::Result;
 use relm4::gtk::{self, gdk, gio, glib, pango, prelude::*};
 use relm4::{ComponentParts, RelmApp, SimpleComponent};
 
-use crate::config::{self, Anchor, Backdrop, Config, DEFAULT_FONT, Item, Preset};
+use crate::config::{self, Anchor, Backdrop, Config, DEFAULT_FONT, Item, Preset, ToggleWindow};
 use crate::{ipc, state};
 use widgets::{
     Quiet, Sender, Swatch, dropdown, hbox, label, segment, segmented, spacer, spoken, vbox,
@@ -131,6 +131,8 @@ pub struct Settings {
     appearance: Appearance,
     thresholds: thresholds::Thresholds,
     runs: runs::History,
+    /// The focused window and the picker.
+    toggle_window: [gtk::ToggleButton; 2],
     window: gtk::Window,
     presets: [(Preset, gtk::ToggleButton); 5],
     undo: gtk::Button,
@@ -186,7 +188,7 @@ impl SimpleComponent for Settings {
         metrics.cell.set_hexpand(false);
         thresholds.cell.set_hexpand(false);
         let runs = runs::History::new(&quiet, &sender);
-        let shortcuts_cell = runs::shortcuts();
+        let (shortcuts_cell, toggle_window) = runs::shortcuts(&quiet, &sender);
         shortcuts_cell.set_hexpand(false);
         let column = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
         column.add_widget(&shortcuts_cell);
@@ -213,6 +215,7 @@ impl SimpleComponent for Settings {
             .build();
         window.set_child(Some(&scroll));
         shortcuts(&window, &sender);
+        say_when_focused(&window);
         watch_width(&window, &sender);
         if let Some(display) = gdk::Display::default() {
             let sender = sender.clone();
@@ -234,6 +237,7 @@ impl SimpleComponent for Settings {
             appearance,
             thresholds,
             runs,
+            toggle_window,
             window: window.clone(),
             presets,
             undo,
@@ -356,6 +360,9 @@ impl Settings {
         self.appearance.sync(&self.config);
         self.thresholds.sync(&self.config);
         self.runs.sync(&self.config);
+        let ask = self.config.toggle_window == ToggleWindow::Ask;
+        self.toggle_window[0].set_active(!ask);
+        self.toggle_window[1].set_active(ask);
         self.quiet.set(false);
         self.redraw();
     }
@@ -781,6 +788,15 @@ fn header(sender: &Sender) -> Header {
     let handle = gtk::WindowHandle::new();
     handle.set_child(Some(&bar));
     (handle, presets, undo, pick)
+}
+
+/// So that the shortcut does not measure this window.
+fn say_when_focused(window: &gtk::Window) {
+    let held = std::cell::RefCell::new(None);
+    window.connect_is_active_notify(move |window| {
+        let lock = window.is_active().then(ipc::hold_settings_focus).flatten();
+        *held.borrow_mut() = lock;
+    });
 }
 
 fn watch_width(window: &gtk::Window, sender: &Sender) {

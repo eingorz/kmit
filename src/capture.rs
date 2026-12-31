@@ -115,11 +115,12 @@ const fn fourcc(c: &[u8; 4]) -> u32 {
     u32::from_le_bytes(*c)
 }
 
-/// Consume the stream until stopped or until the window goes away.
+/// Consume the stream until stopped or until the window goes away. `fd` is the
+/// portal's PipeWire connection; without one the session's own daemon is used.
 ///
 /// `max_fps` of 0 disables Mutter's throttling; its default cap is 60.
 pub fn run(
-    fd: OwnedFd,
+    fd: Option<OwnedFd>,
     node_id: u32,
     max_fps: u32,
     stop: pw::channel::Receiver<Stop>,
@@ -128,7 +129,10 @@ pub fn run(
     pw::init();
     let mainloop = pw::main_loop::MainLoopRc::new(None)?;
     let context = pw::context::ContextRc::new(&mainloop, None)?;
-    let core = context.connect_fd_rc(fd, None)?;
+    let core = match fd {
+        Some(fd) => context.connect_fd_rc(fd, None)?,
+        None => context.connect_rc(None)?,
+    };
 
     let loop_ = mainloop.clone();
     let _stop = stop.attach(mainloop.loop_(), move |_| loop_.quit());

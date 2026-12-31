@@ -1,5 +1,6 @@
 //! `kmit`: pick a window, then keep the overlay up to date until it closes.
 
+use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -11,7 +12,8 @@ use anyhow::{Context, Result};
 use tokio::runtime::Runtime;
 
 use crate::capture::{self, Event, Portal};
-use crate::config::{self, Metric};
+use crate::config::{self, Metric, ToggleWindow};
+use crate::focused::Focused;
 use crate::render::{Compare, Data, Renderer};
 use crate::sensors::Sensors;
 use crate::state::{self, Baseline, Run};
@@ -21,6 +23,8 @@ use crate::{ipc, notify, overlay, tray};
 const TICK: Duration = Duration::from_millis(100);
 /// How long the overlay says that there are too few frames for a baseline.
 const FLASH: Duration = Duration::from_secs(4);
+/// How long the focused window's stream has to agree on a format.
+const NEGOTIATE: Duration = Duration::from_secs(2);
 
 /// Set by `SIGINT` and `SIGTERM`, so that a run still ends with its summary.
 static SIGNALLED: AtomicBool = AtomicBool::new(false);
@@ -36,6 +40,8 @@ pub struct Options {
     pub dump: Option<PathBuf>,
     /// Only show or hide the overlay if one is already running.
     pub toggle: bool,
+    /// Ask for the window even where the settings say the focused one.
+    pub pick: bool,
 }
 
 /// What the commands and the drawing loop share.
@@ -177,45 +183,105 @@ pub fn run(options: Options) -> Result<()> {
     if !ipc::serve(options.toggle, commands.clone())? {
         return Ok(());
     }
+    let path = options.config.clone().unwrap_or_else(config::default_path);
+    let mut watcher = config::Watcher::new(path);
+    let runtime = Runtime::new()?;
+    // The focus is read first, before anything of ours could take it. The
+    // settings window is Kmit's own and is never the one meant.
+    let focused = (options.toggle
+        && !options.pick
+        && !options.demo
+        && watcher.config.toggle_window == ToggleWindow::Focused
+        && !ipc::settings_focused())
+    .then(|| capture_focused(&runtime, &shared))
+    .and_then(|started| {
+        started
+            .inspect_err(|e| eprintln!("kmit: cannot measure the focused window: {e:#}"))
+            .ok()
+    });
     // Held for as long as the overlay runs; `None` where there is no tray.
     let _tray = tray::show(Arc::new(commands), options.config.clone());
 
-    let runtime = Runtime::new()?;
-    let (stop_capture, stop_rx) = capture::stop_channel();
     let mut portal = None;
-    let source: JoinHandle<Result<()>> = if options.demo {
-        demo(shared.clone(), options.rate.clone())
+    let mut mutter = None;
+    let (stop_capture, source) = if let Some((session, (stop_capture, source))) = focused {
+        mutter = Some(session);
+        (Some(stop_capture), source)
+    } else if options.demo {
+        (None, demo(shared.clone(), options.rate.clone()))
     } else {
         let Some(picked) = runtime.block_on(Portal::pick_window())? else {
             return Ok(());
         };
         let fd = runtime.block_on(picked.pipewire_fd())?;
         let node = portal.insert(picked).node_id;
-        let shared = shared.clone();
-        std::thread::spawn(move || {
-            capture::run(fd, node, 0, stop_rx, move |event| {
-                if let Event::Frame { pts_ns, .. } = event {
-                    shared.stats.lock().unwrap().push(pts_ns);
-                }
-            })
-        })
+        let (stop_capture, source) = start_capture(Some(fd), node, shared.clone(), None);
+        (Some(stop_capture), source)
     };
     shared.capturing.store(true, Ordering::SeqCst);
     catch_signals();
 
-    let path = options.config.clone().unwrap_or_else(config::default_path);
-    let mut watcher = config::Watcher::new(path);
     let result = display(&options, &shared, &mut watcher, &woken, &source);
 
-    let _ = stop_capture.send(capture::Stop);
+    if let Some(stop_capture) = stop_capture {
+        let _ = stop_capture.lock().unwrap().send(capture::Stop);
+    }
     shared.stopping.store(true, Ordering::SeqCst);
     let captured = source
         .join()
         .unwrap_or_else(|_| Err(anyhow::anyhow!("capture thread panicked")));
     drop(portal);
+    drop(mutter);
     watcher.poll();
     report(&runtime, &shared, &watcher.config);
     result.and(captured)
+}
+
+/// The capture thread and what stops it, from this thread or a task.
+type Capture = (Arc<Mutex<capture::StopSender>>, JoinHandle<Result<()>>);
+
+/// Capture a PipeWire node; `ready` is told once its format is agreed.
+fn start_capture(
+    fd: Option<OwnedFd>,
+    node: u32,
+    shared: Arc<Shared>,
+    ready: Option<Sender<()>>,
+) -> Capture {
+    let (stop, stop_rx) = capture::stop_channel();
+    let source = std::thread::spawn(move || {
+        capture::run(fd, node, 0, stop_rx, move |event| match event {
+            Event::Frame { pts_ns, .. } => shared.stats.lock().unwrap().push(pts_ns),
+            Event::Format { .. } => {
+                if let Some(ready) = &ready {
+                    let _ = ready.send(());
+                }
+            }
+            Event::Skipped => {}
+        })
+    });
+    (Arc::new(Mutex::new(stop)), source)
+}
+
+/// Measure the focused window. An error leaves nothing running.
+fn capture_focused(runtime: &Runtime, shared: &Arc<Shared>) -> Result<(Focused, Capture)> {
+    let session = runtime.block_on(Focused::record())?;
+    let closed = runtime.block_on(session.closed())?;
+    let (ready, format) = mpsc::channel();
+    let (stop, source) = start_capture(None, session.node_id, shared.clone(), Some(ready));
+    if format.recv_timeout(NEGOTIATE).is_err() {
+        let _ = stop.lock().unwrap().send(capture::Stop);
+        let reason = match source.join() {
+            Ok(Err(e)) => format!("{e:#}"),
+            _ => "no format was agreed".into(),
+        };
+        anyhow::bail!("{reason}");
+    }
+    let on_close = stop.clone();
+    runtime.spawn(async move {
+        closed.await;
+        let _ = on_close.lock().unwrap().send(capture::Stop);
+    });
+    Ok((session, (stop, source)))
 }
 
 /// Keep the run and say how it went.

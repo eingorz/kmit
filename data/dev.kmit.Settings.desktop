@@ -11,7 +11,7 @@ Actions=toggle;compare;clear;settings;stop;
 
 [Desktop Action toggle]
 Name=Show or Hide Overlay
-Exec=kmit toggle
+Exec=kmit toggle --pick
 
 [Desktop Action compare]
 Name=Set Baseline

@@ -2,6 +2,7 @@ mod app;
 mod capture;
 mod config;
 mod dmabuf;
+mod focused;
 mod ipc;
 mod notify;
 mod overlay;
@@ -21,7 +22,8 @@ const USAGE: &str = "Kmit shows the FPS of any window as an overlay.
 
 Usage:
   kmit                pick a window and show its FPS
-  kmit toggle         hide or show the overlay; picks a window if none is measured
+  kmit toggle         hide or show the overlay; if none runs, measure the focused
+                      window (GNOME) or ask, as set; --pick always asks
   kmit compare        keep the average FPS as the baseline to compare with
   kmit compare clear  forget the baseline
   kmit settings       open the settings window
@@ -72,6 +74,7 @@ fn options(args: &[String]) -> Result<app::Options> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--demo" => options.demo = true,
+            "--pick" => options.pick = true,
             "--rate" => options.rate = args.next().map(PathBuf::from),
             "--config" => options.config = args.next().map(PathBuf::from),
             "--dump" => options.dump = args.next().map(PathBuf::from),

@@ -132,6 +132,7 @@ window.kmit.csd { border: 1px solid #3a3a3a; border-radius: 12px; }
 .kmit .runs label.columnname { color: #a1a1a1; }
 .kmit label.commandname { color: #a1a1a1; margin-top: 10px; }
 .kmit label.command { color: #ededed; }
+.kmit .shortcuts .choice { margin-top: 6px; }
 
 .kmit .field { min-height: 34px; }
 .kmit label.fieldname { min-width: 76px; }

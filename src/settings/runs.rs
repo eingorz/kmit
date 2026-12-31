@@ -6,8 +6,8 @@ use std::time::SystemTime;
 use relm4::gtk::{self, gdk, glib, prelude::*};
 
 use super::Msg;
-use super::widgets::{Quiet, Sender, hbox, label, spacer, spoken, vbox};
-use crate::config::Config;
+use super::widgets::{Quiet, Sender, hbox, label, segment, segmented, spacer, spoken, vbox};
+use crate::config::{Config, ToggleWindow};
 use crate::state::{self, Run};
 
 pub struct History {
@@ -163,7 +163,8 @@ fn program() -> String {
     }
 }
 
-pub fn shortcuts() -> gtk::Box {
+/// The commands, and which window the first of them measures.
+pub fn shortcuts(quiet: &Quiet, sender: &Sender) -> (gtk::Box, [gtk::ToggleButton; 2]) {
     let cell = vbox("cell");
     cell.add_css_class("shortcuts");
     cell.append(&label("Shortcuts", "heading"));
@@ -174,6 +175,32 @@ pub fn shortcuts() -> gtk::Box {
     help.set_wrap(true);
     help.set_max_width_chars(36);
     cell.append(&help);
+    cell.append(&label("kmit toggle measures", "commandname"));
+    let control = segmented("Window the shortcut measures");
+    control.set_halign(gtk::Align::Start);
+    control.add_css_class("choice");
+    let choices = [
+        (ToggleWindow::Focused, "Focused window"),
+        (ToggleWindow::Ask, "Ask every time"),
+    ]
+    .map(|(choice, name)| {
+        let button = segment(&control, name, name);
+        let (sender, quiet) = (sender.clone(), quiet.clone());
+        button.connect_clicked(move |_| {
+            if !quiet.get() {
+                sender.input(Msg::edit("", move |c| c.toggle_window = choice));
+            }
+        });
+        button
+    });
+    cell.append(&control);
+    let note = label(
+        "The focused window works on GNOME only for now; elsewhere the system asks.",
+        "note",
+    );
+    note.set_wrap(true);
+    note.set_max_width_chars(36);
+    cell.append(&note);
     let program = program();
     for (name, argument) in [
         ("Start, hide or show", "toggle"),
@@ -206,5 +233,5 @@ pub fn shortcuts() -> gtk::Box {
         line.append(&copy);
         cell.append(&line);
     }
-    cell
+    (cell, choices)
 }

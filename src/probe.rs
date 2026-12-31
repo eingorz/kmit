@@ -92,7 +92,7 @@ pub fn run(args: &[String]) -> Result<()> {
 
     let mut last_seq = None::<u64>;
     let shared = stats.clone();
-    capture::run(fd, node_id, 0, stop_rx, move |event| match event {
+    capture::run(Some(fd), node_id, 0, stop_rx, move |event| match event {
         Event::Format {
             width,
             height,
@@ -127,7 +127,7 @@ pub fn run(args: &[String]) -> Result<()> {
             None => None,
         };
         let (_stop_tx, stop_rx) = capture::stop_channel();
-        capture::run(connect()?, node_id, 60, stop_rx, move |event| {
+        capture::run(Some(connect()?), node_id, 60, stop_rx, move |event| {
             if let (Event::Frame { pts_ns, seq }, Some(log)) = (event, &mut log) {
                 let _ = writeln!(log, "{pts_ns},{seq},{}", monotonic_ns());
                 let _ = log.flush();

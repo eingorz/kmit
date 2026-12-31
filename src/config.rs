@@ -275,6 +275,27 @@ impl Default for Style {
     }
 }
 
+/// Which window `kmit toggle` measures when nothing is running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ToggleWindow {
+    /// Without asking; GNOME only.
+    #[default]
+    Focused,
+    Ask,
+}
+
+/// A value this version does not know is the default, not a broken file.
+impl<'de> Deserialize<'de> for ToggleWindow {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = toml::Value::deserialize(deserializer)?;
+        Ok(match value.as_str() {
+            Some("ask") => Self::Ask,
+            _ => Self::Focused,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
@@ -293,12 +314,19 @@ pub struct Config {
     /// Send a notification when a measurement ends.
     #[serde(skip_serializing_if = "Clone::clone")]
     pub notify: bool,
+    /// Left out of the file while it is the default, which 0.3.0 can read.
+    #[serde(skip_serializing_if = "is_default")]
+    pub toggle_window: ToggleWindow,
     /// Which GPU to report, in discovery order (discrete cards first).
     pub gpu: usize,
     pub placement: Placement,
     pub style: Style,
     pub graph: Graph,
     pub preview: Preview,
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 impl Default for Config {
@@ -310,6 +338,7 @@ impl Default for Config {
             interval_ms: 250,
             bar: false,
             notify: true,
+            toggle_window: ToggleWindow::default(),
             gpu: 0,
             placement: Placement::default(),
             style: Style::default(),
@@ -621,5 +650,20 @@ backdrop = "light"
         assert_eq!(list[0].0, Item::CpuUsage);
         assert_eq!(list[1], (Item::Frametime, vec![]));
         assert_eq!(list[6].0, Item::Fps);
+    }
+
+    #[test]
+    fn the_toggle_window_never_breaks_loading() {
+        let read = |text: &str| toml::from_str::<Config>(text).unwrap().toggle_window;
+        assert_eq!(read("preset = \"full\""), ToggleWindow::Focused);
+        assert_eq!(read("toggle_window = \"ask\""), ToggleWindow::Ask);
+        assert_eq!(read("toggle_window = \"monitor\""), ToggleWindow::Focused);
+        assert_eq!(read("toggle_window = 3"), ToggleWindow::Focused);
+
+        let mut config = Config::default();
+        assert!(!toml::to_string(&config).unwrap().contains("toggle_window"));
+        config.toggle_window = ToggleWindow::Ask;
+        let text = toml::to_string(&config).unwrap();
+        assert_eq!(read(&text), ToggleWindow::Ask);
     }
 }
