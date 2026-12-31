@@ -2,6 +2,10 @@
 name = "kmit"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
+description = "FPS overlay for any window on Linux, without touching the game"
+license = "MIT"
+repository = "https://github.com/eingorz/kmit"
 
 [dependencies]
 anyhow = "1.0.105"
