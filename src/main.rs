@@ -1,16 +1,48 @@
+mod app;
 mod capture;
+mod config;
 mod dmabuf;
+mod ipc;
+mod overlay;
 mod overlaytest;
 mod probe;
+mod render;
+mod sensors;
 mod stats;
 
+use std::path::PathBuf;
+
 use anyhow::{bail, Result};
+
+const USAGE: &str = "usage: kmit           pick a window and show its FPS
+       kmit stop      close the overlay";
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
+        None => app::run(app::Options::default()),
+        Some("run") => app::run(options(&args[1..])?),
+        Some("stop") => ipc::stop().map(drop),
+        // Development tools.
         Some("probe") => probe::run(&args[1..]),
-        Some("overlay-test") => overlaytest::run(args.get(1).map_or(Ok(10), |s| s.parse())?),
-        _ => bail!("usage: kmit probe [--log DIR] | overlay-test [SECONDS]"),
+        Some("overlay-test") => {
+            overlaytest::run(args.get(1).map_or(Ok(10), |s| s.parse())?)
+        }
+        _ => bail!("{USAGE}"),
     }
+}
+
+/// `kmit run [--demo] [--config FILE] [--dump FILE.png]`
+fn options(args: &[String]) -> Result<app::Options> {
+    let mut options = app::Options::default();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--demo" => options.demo = true,
+            "--config" => options.config = args.next().map(PathBuf::from),
+            "--dump" => options.dump = args.next().map(PathBuf::from),
+            _ => bail!("{USAGE}"),
+        }
+    }
+    Ok(options)
 }

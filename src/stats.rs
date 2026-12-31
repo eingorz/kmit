@@ -48,6 +48,23 @@ impl FrameStats {
         }
     }
 
+    /// Frame intervals in ms that ended after `since_ns`, oldest first. These
+    /// are the gaps between frames as the compositor recorded them.
+    pub fn intervals_ms(&self, since_ns: u64) -> Vec<f32> {
+        let start = self.frames.partition_point(|&(t, _)| t <= since_ns);
+        self.frames
+            .range(start..)
+            .map(|&(_, d)| d as f32 / 1e6)
+            .collect()
+    }
+
+    /// Average FPS over the last ten seconds.
+    pub fn average_fps(&self, now_ns: u64) -> Option<f64> {
+        let intervals = self.intervals_ms(now_ns.saturating_sub(LOW_WINDOW_NS));
+        let total: f64 = intervals.iter().map(|&d| f64::from(d)).sum();
+        (total > 0.0).then_some(intervals.len() as f64 * 1000.0 / total)
+    }
+
     /// `None` when the window is idle.
     pub fn reading(&self, now_ns: u64) -> Option<Reading> {
         if now_ns.saturating_sub(self.last_pts?) >= IDLE_NS {
@@ -140,6 +157,14 @@ mod tests {
         let end = feed(&mut s, t + 3 * NS_PER_S, 10_000_000, 100);
         let r = s.reading(end).unwrap();
         assert!((r.low_1pct_fps - 100.0).abs() < 0.1, "{r:?}");
+    }
+
+    #[test]
+    fn intervals_and_average() {
+        let mut s = FrameStats::new();
+        let end = feed(&mut s, NS_PER_S, 10_000_000, 100);
+        assert_eq!(s.intervals_ms(end - 30_000_000), vec![10.0; 3]);
+        assert!((s.average_fps(end).unwrap() - 100.0).abs() < 0.1);
     }
 
     #[test]
