@@ -7,12 +7,14 @@ and nothing is loaded into the game.
 
 ![The overlay with the Full preset](docs/overlay.png)
 
-*The Full preset at size 32. FPS, frametime and graph come from the built-in
-synthetic frame source; the GPU, CPU and memory readings are real.*
+*The Full preset at size 30. FPS, frametime and graph are sample data from the
+built-in synthetic frame source; the GPU, CPU and memory readings are real.*
 
 ![The settings window](docs/settings.png)
 
-*`kmit settings`. No measurement is running, so the preview's FPS is sample data.*
+*`kmit settings`. No measurement is running, so FPS, frametime and graph are
+sample data; the other readings are real. Taken on a virtual X server, hence the
+monitor's name.*
 
 ## Install and run
 
@@ -30,6 +32,9 @@ cargo build --release
 ```
 
 To install it with a menu entry on Arch, run `makepkg -si` in `packaging/`.
+
+In the settings, "Pick window" starts measuring and turns into "Stop". The list
+on the right switches metrics on and off; its order is the order on the overlay.
 
 Settings are stored in `~/.config/kmit/config.toml`. A running overlay follows
 changes to the file at once.
@@ -63,7 +68,7 @@ GNOME, RTX 5070 Ti, `vkcube` at 2560×1440 on a 180 Hz monitor:
 `scripts/compare_mangohud.py` repeats the measurement. It needs `mangohud`,
 `vkcube` and one click in the window picker.
 
-With the Full preset and the synthetic source, the overlay used 0.47 % of one CPU
+With 0.1.0, the Full preset and the synthetic source, the overlay used 0.47 % of one CPU
 core and 60 MB of resident memory (28 MB private). That excludes capturing a
 window.
 
@@ -92,8 +97,11 @@ window.
 
 ## Licence
 
-Kmit is MIT licensed, see [LICENSE](LICENSE). It bundles two fonts under the SIL
-Open Font License 1.1:
+Kmit is MIT licensed, see [LICENSE](LICENSE). It bundles these fonts under the
+SIL Open Font License 1.1:
 
+- Geist and Geist Mono, [assets/fonts/OFL-Geist.txt](assets/fonts/OFL-Geist.txt)
 - Inter, [assets/fonts/OFL-Inter.txt](assets/fonts/OFL-Inter.txt)
 - IBM Plex Sans Condensed, [assets/fonts/OFL-IBMPlex.txt](assets/fonts/OFL-IBMPlex.txt)
+
+Inter and IBM Plex stay so that overlays configured with 0.1.0 look as chosen.

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.0
+
+- New settings window: a neutral black surface, one list of metrics with live
+  values, switches and reordering (drag, or Alt+Up and Down), placement by
+  eight markers in the preview, and FPS limits dragged on a scale.
+- "Pick window" in the settings starts measuring; it reads "Stop" while a
+  measurement runs.
+- New overlay: dim names, white values in aligned columns and a bar graph of
+  frametimes. Geist Mono is the default font; Geist and Geist Mono are bundled.
+- Overlay lines now follow the order of the list: neighbouring metrics of one
+  group share a line. A custom layout from 0.1.0 keeps its metrics and order,
+  but its lines are regrouped by this rule; for example, GPU and CPU load that
+  shared a line are now on two, and VRAM and RAM have a line each.
+- An existing config file keeps its font, colours, size and limits.
+- The settings no longer edit the graph's history, height and range, or the
+  two limit colours. Values in the config file are still used.
+- A new `order` key in the config file, which 0.1.0 rejects.
+
 ## 0.1.0
 
 First version.

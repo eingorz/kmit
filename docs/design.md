@@ -67,25 +67,61 @@ game out directly; the effect has not been measured.
 
 ## Settings
 
-The settings window is one screen of tiles. The largest is the overlay itself,
-drawn at 1:1 by the same renderer as over the game, so the preview cannot drift
-from the result. Rows are selected, reordered and removed there; the tile beside
-it shows only the options of the selection.
+The settings window is one surface divided by 1 px lines. The largest cell
+stands for the screen: the overlay is drawn there at 1:1 by the same renderer as
+over the game, so the preview cannot drift from the result, and eight markers
+place it. Beside it is the list of metrics; below are appearance and the FPS
+limits.
 
 - There is no Save button. Each change replaces `config.toml` atomically and
   `Ctrl+Z` undoes it. The running overlay compares the file's content, so no
   write is missed.
-- Changing the rows of a built-in preset produces `Custom`; the preset itself
+- Changing what a built-in preset shows produces `Custom`; the preset itself
   stays as it was.
 - A config file that cannot be read is kept as `config.toml.bak` before it is
   replaced. A running overlay keeps the last good settings.
+- "Pick window" starts `kmit run`; "Stop" is what `kmit stop` does. A cancelled
+  picker changes nothing.
 - The window is plain GTK 4 without libadwaita, so it looks the same on every
   desktop. It is dark only.
 
-Visual rules: background `#0A0B0D`, tiles `#111316`, 1 px lines `#22252A`, text
-`#E8E9EB` and `#8C9199`, one accent `#8FB4D9` for selection, focus and the on
-state. No gradients, glows or shadows. In a narrow window the tiles stack, with
-the preview first.
+### From the list to the lines of the overlay
+
+The list is read from top to bottom, skipping what is off. Neighbours of the same
+group share a line; anything else starts a new one.
+
+| Group | Line |
+|---|---|
+| FPS, frametime | FPS at the left, the last value at the right edge |
+| frametime graph | alone |
+| GPU load, temperature, power | `GPU` and its values in columns |
+| CPU load, temperature | `CPU` and its values in columns |
+| VRAM | alone |
+| RAM | alone |
+| average FPS | alone |
+| 1% low | alone |
+
+So moving GPU temperature below CPU load gives it a second `GPU` line under the
+CPU. Values fill the columns from the left in list order. Numbers are right
+aligned in a space wide enough for the usual maximum, so they do not move as
+they change; an FPS of 1000 or more widens a small overlay.
+
+- The list's "Memory" is VRAM and RAM. A config that shows only one of them
+  keeps only that one until the entry is switched off and on.
+- Entries that are off keep their place. The list's order is stored as `order`;
+  what is shown stays in `rows`.
+- Rows of a 0.1.0 config are read as a sequence and grouped by the same rule.
+
+### Look
+
+Window `#0A0A0A`, segmented controls `#000000`, lines `#232323`, text `#EDEDED`,
+`#A1A1A1` and `#7D7D7D`. White is the only accent, for focus and the on state;
+colour is left to the FPS limits. Geist for text, Geist Mono for numbers. No
+gradients, glows or shadows. Below 822 px of width the cells stack.
+
+GTK CSS has no grid, container queries or line height, so layout is done with
+boxes and size groups, the width is watched in code, and the dotted stage, the
+FPS scale and the colour swatches are drawn with cairo.
 
 ## Source layout
 
@@ -97,7 +133,7 @@ the preview first.
 | `src/render.rs` | draws the overlay |
 | `src/overlay/` | the two display backends |
 | `src/config.rs` | the config file and presets |
-| `src/settings/` | the settings window |
+| `src/settings/` | the settings window: stage, metric list, FPS limits |
 | `src/tray.rs`, `src/ipc.rs` | tray icon; the socket behind `kmit stop` |
 
 ## Not included
