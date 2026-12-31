@@ -72,9 +72,12 @@ window.kmit.csd { border: 1px solid #3a3a3a; border-radius: 12px; }
 .kmit .stage.light button.marker:hover .square { border-color: #000000; background: #000000; }
 /* The chosen place is where the overlay is. */
 .kmit .stage button.marker:checked .square { opacity: 0; }
+/* The overlay is ringed instead. */
+.kmit .stage button.marker:checked:focus-visible { outline-color: transparent; }
 .kmit .stage.light button:focus-visible { outline-color: #000000; }
 
 .kmit .metrics { min-width: 340px; }
+.kmit selection { background: #3a3a3a; color: #ffffff; }
 .kmit .list { padding: 0 8px 8px; }
 .kmit .metric { min-height: 38px; padding: 0 12px 0 8px; border-radius: 7px; }
 .kmit .metric:hover { background: #171717; }
@@ -116,7 +119,7 @@ window.kmit.csd { border: 1px solid #3a3a3a; border-radius: 12px; }
 .kmit .low { border-top: 1px solid #232323; }
 .kmit .cell { padding: 18px 20px 22px; }
 .kmit .cell > label.heading { margin-bottom: 10px; }
-.kmit .thresholds { min-width: 300px; border-left: 1px solid #232323; }
+.kmit .thresholds { border-left: 1px solid #232323; }
 .kmit.narrow .thresholds { border-left: none; border-top: 1px solid #232323; }
 
 .kmit .field { min-height: 34px; }

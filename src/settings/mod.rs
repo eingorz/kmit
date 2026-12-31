@@ -175,6 +175,13 @@ impl SimpleComponent for Settings {
         let (cell, appearance) = appearance(&window, &config, &quiet, &sender);
         let thresholds = thresholds::Thresholds::new(&quiet, &sender);
 
+        // The right column keeps its width; the rows expand inside it.
+        metrics.cell.set_hexpand(false);
+        thresholds.cell.set_hexpand(false);
+        let column = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+        column.add_widget(&metrics.cell);
+        column.add_widget(&thresholds.cell);
+
         let top = hbox(0, "top");
         top.append(&stage.cell);
         top.append(&metrics.cell);
@@ -399,6 +406,9 @@ impl Settings {
         } else {
             self.window.remove_css_class("narrow");
         }
+        // Stacked, both take the whole width.
+        self.metrics.cell.set_hexpand(narrow);
+        self.thresholds.cell.set_hexpand(narrow);
         self.stage.set_narrow(narrow);
         self.redraw();
     }

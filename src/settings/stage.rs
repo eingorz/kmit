@@ -72,8 +72,6 @@ struct View {
     margin: i32,
     backdrop: Backdrop,
     image: Option<cairo::ImageSurface>,
-    /// The marker under the overlay has the keyboard, so ring the overlay.
-    ring: bool,
 }
 
 pub struct Stage {
@@ -156,17 +154,24 @@ impl Stage {
         let front = gtk::DrawingArea::builder().can_target(false).build();
         {
             let view = view.clone();
-            front.set_draw_func(move |_, cr, width, height| {
-                let _ = draw_overlay(&view.borrow(), cr, width, height);
+            let markers = markers.clone();
+            front.set_draw_func(move |front, cr, width, height| {
+                let ring = front
+                    .root()
+                    .and_downcast::<gtk::Window>()
+                    .is_some_and(|w| w.gets_focus_visible())
+                    && markers.iter().any(|(_, m)| m.has_focus() && m.is_active());
+                let _ = draw_overlay(&view.borrow(), ring, cr, width, height);
             });
         }
         stack.add_overlay(&front);
         for (_, marker) in &markers {
-            let (view, front) = (view.clone(), front.clone());
-            marker.connect_has_focus_notify(move |m| {
-                view.borrow_mut().ring = m.has_focus() && m.is_active();
-                front.queue_draw();
-            });
+            let front = front.clone();
+            marker.connect_has_focus_notify(move |_| front.queue_draw());
+        }
+        for (_, marker) in &markers {
+            let front = front.clone();
+            marker.connect_toggled(move |_| front.queue_draw());
         }
         cell.append(&stack);
 
@@ -443,8 +448,10 @@ fn draw_background(
     cr.fill()
 }
 
+/// `ring`: the marker under the overlay has the keyboard.
 fn draw_overlay(
     view: &View,
+    ring: bool,
     cr: &cairo::Context,
     width: i32,
     height: i32,
@@ -472,7 +479,7 @@ fn draw_overlay(
     cr.set_source_surface(overlay, 0.0, 0.0)?;
     cr.paint()?;
     cr.restore()?;
-    if view.ring {
+    if ring {
         rounded(
             cr,
             f64::from(x) - 3.0,

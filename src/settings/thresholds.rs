@@ -253,7 +253,10 @@ fn marker(
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
     {
         let (state, sender, popover) = (state.clone(), sender.clone(), popover.clone());
-        keys.connect_key_pressed(move |_, key, _, _| {
+        keys.connect_key_pressed(move |_, key, _, modifiers| {
+            if modifiers.intersects(gdk::ModifierType::ALT_MASK | gdk::ModifierType::CONTROL_MASK) {
+                return glib::Propagation::Proceed;
+            }
             // The keys belong to the text field while it is open.
             if popover.is_visible() {
                 return glib::Propagation::Proceed;

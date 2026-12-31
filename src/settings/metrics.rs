@@ -105,17 +105,22 @@ impl Metrics {
         let rows = Item::ALL
             .map(|item| {
                 let root = hbox(8, "metric");
+                // The part that drags; the switch is outside it.
+                let grip = hbox(8, "");
+                grip.set_hexpand(true);
+                grip.set_cursor_from_name(Some("grab"));
                 let handle = label("⋮⋮", "handle");
-                handle.set_cursor_from_name(Some("grab"));
                 handle.set_tooltip_text(Some("Drag, or press Alt+Up or Down"));
-                root.append(&handle);
+                grip.append(&handle);
                 let title = label(name(item), "name");
                 title.set_hexpand(true);
                 title.set_tooltip_text(note(item));
-                root.append(&title);
+                grip.append(&title);
+                root.append(&grip);
                 let value = label("", "value");
                 value.add_css_class("mono");
                 root.append(&value);
+                drag(&grip, &list, item, &order, sender);
                 let switch = gtk::Switch::new();
                 switch.set_valign(gtk::Align::Center);
                 spoken(&switch, name(item));
@@ -139,7 +144,6 @@ impl Metrics {
             })
             .into_iter()
             .collect();
-        drag(&list, sender);
         cell.append(&list);
 
         let option = hbox(12, "option");
@@ -150,7 +154,11 @@ impl Metrics {
             option.append(&label("None readable", ""));
             None
         } else {
-            let names: Vec<&str> = gpus.iter().map(String::as_str).collect();
+            // The vendor's long prefix says nothing next to "Graphics card".
+            let names: Vec<&str> = gpus
+                .iter()
+                .map(|name| name.trim_start_matches("NVIDIA GeForce "))
+                .collect();
             let list = dropdown(&names, "Graphics card");
             let (sender, quiet) = (sender.clone(), quiet.clone());
             list.connect_selected_notify(move |d| {
@@ -292,45 +300,42 @@ fn keys(row: &gtk::Box, item: Item, order: &Rc<RefCell<Vec<Item>>>, sender: &Sen
     row.add_controller(keys);
 }
 
-fn drag(list: &gtk::Box, sender: &Sender) {
+fn drag(
+    grip: &gtk::Box,
+    list: &gtk::Box,
+    item: Item,
+    order: &Rc<RefCell<Vec<Item>>>,
+    sender: &Sender,
+) {
     let drag = gtk::GestureDrag::new();
-    // Where the dragged row is now.
-    let held = Rc::new(std::cell::Cell::new(None::<usize>));
-    let top = |list: &gtk::Widget| {
-        list.first_child()
-            .and_then(|c| c.compute_point(list, &gtk::graphene::Point::zero()))
-            .map_or(0.0, |p| f64::from(p.y()))
-    };
     {
-        let held = held.clone();
-        drag.connect_drag_begin(move |gesture, x, y| {
-            held.set(None);
-            let Some(list) = gesture.widget() else { return };
-            // Not from a switch.
-            let mut picked = list.pick(x, y, gtk::PickFlags::DEFAULT);
-            while let Some(widget) = picked {
-                if widget.is::<gtk::Switch>() {
-                    return;
-                }
-                picked = widget.parent();
-            }
-            let row = ((y - top(&list)) / ROW).floor();
-            if row >= 0.0 && (row as usize) < Item::ALL.len() {
-                held.set(Some(row as usize));
-            }
-        });
-    }
-    {
-        let (held, sender) = (held.clone(), sender.clone());
+        let (list, order, sender) = (list.clone(), order.clone(), sender.clone());
         drag.connect_drag_update(move |gesture, _, dy| {
-            let (Some(from), Some((_, start))) = (held.get(), gesture.start_point()) else {
+            // A small wobble is not a drag.
+            if dy.abs() < 4.0 && gesture.offset().is_some_and(|o| o.1.abs() < 4.0) {
+                return;
+            }
+            let (Some(grip), Some((x, y))) = (
+                gesture.widget(),
+                gesture.point(gesture.current_sequence().as_ref()),
+            ) else {
                 return;
             };
-            let Some(list) = gesture.widget() else { return };
-            let to = ((start + dy - top(&list)) / ROW).floor();
+            // The pointer in the list, wherever the row is by now.
+            let here = gtk::graphene::Point::new(x as f32, y as f32);
+            let (Some(at), Some(top)) = (
+                grip.compute_point(&list, &here),
+                list.first_child()
+                    .and_then(|c| c.compute_point(&list, &gtk::graphene::Point::zero())),
+            ) else {
+                return;
+            };
+            let Some(from) = order.borrow().iter().position(|&i| i == item) else {
+                return;
+            };
+            let to = (f64::from(at.y() - top.y()) / ROW).floor();
             let to = (to.max(0.0) as usize).min(Item::ALL.len() - 1);
             if to != from {
-                held.set(Some(to));
                 sender.input(Msg::Move {
                     from,
                     to,
@@ -341,5 +346,5 @@ fn drag(list: &gtk::Box, sender: &Sender) {
     }
     let sender = sender.clone();
     drag.connect_drag_end(move |_, _, _| sender.input(Msg::DragEnd));
-    list.add_controller(drag);
+    grip.add_controller(drag);
 }
