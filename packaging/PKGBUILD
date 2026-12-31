@@ -11,6 +11,8 @@ optdepends=('xorg-xwayland: overlay on GNOME'
             'nvidia-utils: NVIDIA sensor readings')
 provides=('kmit')
 conflicts=('kmit')
+# The C shims of the PipeWire bindings cannot be linked when built with LTO.
+options=('!lto')
 source=("kmit::git+$url.git")
 sha256sums=('SKIP')
 
