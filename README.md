@@ -1,14 +1,13 @@
-# Kmit
+<h1><img src="docs/banner.png" alt="Kmit: FPS overlay for any window on Linux" width="100%"></h1>
 
 [![CI](https://github.com/eingorz/kmit/actions/workflows/ci.yml/badge.svg)](https://github.com/eingorz/kmit/actions/workflows/ci.yml)
 
 Kmit shows the FPS of any window as an overlay on Linux: run it, pick the window,
 and nothing is loaded into the game.
 
-![The overlay with the Full preset](docs/overlay.png)
-
-*The Full preset at size 30. FPS, frametime and graph are sample data from the
-built-in synthetic frame source; the GPU, CPU and memory readings are real.*
+*The overlay in the banner uses the Full preset. Its FPS, frametime and graph are
+sample data from the built-in synthetic frame source; the GPU, CPU and memory
+readings are real.*
 
 ![The settings window](docs/settings.png)
 
