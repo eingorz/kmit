@@ -2,7 +2,8 @@
 //! buffer per redraw. Only the buffer timestamps are used.
 
 use std::os::fd::OwnedFd;
-use std::{cell::RefCell, rc::Rc};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use anyhow::{Context as _, Result};
 use ashpd::desktop::{
@@ -98,6 +99,7 @@ pub fn stop_channel() -> (StopSender, pw::channel::Receiver<Stop>) {
 struct State {
     info: VideoInfoRaw,
     first: bool,
+    negotiated: Rc<Cell<bool>>,
     dmabuf: bool,
     handler: Box<dyn FnMut(Event)>,
 }
@@ -142,9 +144,11 @@ pub fn run(
     )?;
 
     let error = Rc::new(RefCell::new(None::<String>));
+    let negotiated = Rc::new(Cell::new(false));
     let state = State {
         info: VideoInfoRaw::default(),
         first: true,
+        negotiated: negotiated.clone(),
         dmabuf: false,
         handler: Box::new(handler),
     };
@@ -179,6 +183,7 @@ pub fn run(
                 return;
             }
             state.dmabuf = modifier.is_some();
+            state.negotiated.set(true);
             let size = state.info.size();
             let max = state.info.max_framerate();
             (state.handler)(Event::Format {
@@ -244,9 +249,11 @@ pub fn run(
     mainloop.run();
 
     let error = error.borrow_mut().take();
+    // Once a stream has run, an error means the window is gone (PipeWire says
+    // "target not found"), which is a normal way to finish.
     match error {
-        Some(e) => anyhow::bail!("PipeWire stream: {e}"),
-        None => Ok(()),
+        Some(e) if !negotiated.get() => anyhow::bail!("PipeWire stream: {e}"),
+        _ => Ok(()),
     }
 }
 

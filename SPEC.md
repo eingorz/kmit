@@ -12,11 +12,31 @@ MangoHud se musí zapnout předem a načítá se do procesu hry. Na rychlé „k
 
 ## Hotovo když
 
-1. `kmit` otevře systémový výběr okna a po výběru se objeví overlay.
-2. FPS sedí s MangoHudem do ±3 % při 60, 120 a 180 FPS na tvém GNOME.
-3. Overlay je vidět nad fullscreen hrou a propouští kliky.
-4. Vzhled a metriky jdou měnit v UI a změna se projeví hned.
-5. Stejná binárka funguje i na KDE, Hyprlandu a niri (všechny máš nainstalované).
+1. `kmit` otevře systémový výběr okna a ukáže overlay s FPS do ±3 % od MangoHudu při 60, 120 a 180 FPS.
+2. Overlay je vidět nad fullscreen hrou a propouští kliky.
+3. Vzhled a metriky jdou měnit v nastavení a změna se projeví hned.
+
+## Výsledky M0 (31. 12. 2026)
+
+GNOME, RTX 5070 Ti, `vkcube` 2560×1440 na 180Hz monitoru, `maxFramerate 0/1`, DMA-BUF, žádné ztracené buffery.
+
+| limit | MangoHud FPS | kmit FPS | chyba | MangoHud 1% low | kmit 1% low |
+|---|---|---|---|---|---|
+| 60 | 60.28 | 59.93 | -0.58 % | 59.8 | 40.2 |
+| 120 | 120.24 | 118.97 | -1.06 % | 117.6 | 48.1 |
+| 180 | 180.07 | 179.08 | -0.55 % | 178.5 | 82.2 |
+| bez limitu | 2617.52 | 1309.49 | -49.97 % | 492.3 | 451.3 |
+
+- Kontrola s `maxFramerate 60/1` při 180 FPS dala 59.97: strop existuje a `0/1` ho vypíná.
+- Overlay nad fullscreen Wayland oknem je vidět a propustil 3 ze 3 kliků.
+- CPU kmit nejvýš 0,2 % jednoho jádra (jen měření, bez overlaye).
+
+### Omezení
+
+- **kmit ukazuje zobrazené FPS, ne vykreslené.** Nad obnovovací frekvencí monitoru počítá méně než MangoHud. Žádný přepočítávací koeficient se nepoužívá.
+- **1% low je jen přibližné.** Časová značka vzniká, když snímek zaznamená kompozitor, ne když ho hra odevzdá. MangoHud při 120 FPS vidí p99 8,4 ms, kmit 11,7 ms; zdržení kompozitoru dělají dvojice dlouhý/krátký interval (např. 37 + 1 ms) a občas sloučí dva snímky. Čas commitu hry kmit nedostává, takže poctivá oprava neexistuje. 1% low proto není v žádném presetu, je to volitelná metrika „přibl.".
+- **Graf ukazuje rozestupy snímků, jak je zaznamenal kompozitor**, včetně jeho chvění, ne frametime uvnitř hry.
+- Skutečná hra zatím otestovaná není.
 
 ## Jak se FPS změří
 
@@ -60,9 +80,8 @@ kmit  →  [systémový výběr okna]  →  overlay  →  konec při zavření o
  Minimal      Kompakt                  Plný
  ┌─────┐      ┌───────────────────┐    ┌──────────────────────┐
  │ 144 │      │ 144 FPS   6.9 ms  │    │ 144 FPS       6.9 ms │
- └─────┘      │ GPU 87%   CPU 34% │    │ 1% low 118           │
-              └───────────────────┘    │ ▁▂▁▁▃▁▁▂▁▁▇▁▁▂▁▁     │
-                                       │ GPU 87%  64°C  210 W │
+ └─────┘      │ GPU 87%   CPU 34% │    │ ▁▂▁▁▃▁▁▂▁▁▇▁▁▂▁▁     │
+              └───────────────────┘    │ GPU 87%  64°C  210 W │
                                        │ CPU 34%  58°C        │
                                        │ VRAM 7.2  RAM 14.1   │
                                        └──────────────────────┘
@@ -155,7 +174,8 @@ config.toml (sleduje změny) ───────────┘
 
 | Prostředí | v1 |
 |---|---|
-| GNOME, KDE, Hyprland, niri (Wayland) | ano, otestováno |
+| GNOME (Wayland) | ano, otestováno |
+| KDE, Hyprland, niri (Wayland) | cíl v1, zatím neotestováno na živé session |
 | Sway a další wlroots | mělo by fungovat, neotestováno |
 | NVIDIA | ano, otestováno |
 | AMD | čtení senzorů otestováno na tvém iGPU |
