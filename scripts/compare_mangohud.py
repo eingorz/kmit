@@ -1,20 +1,18 @@
 #!/usr/bin/env python3
-"""Milestone 0: kmit against MangoHud on vkcube, then the overlay check.
+"""Compare the FPS kmit measures with MangoHud's, using vkcube.
 
-Run from anywhere; needs one click in the window picker (choose vkcube).
-Results go to m0-results/ in the repository.
+Needs mangohud, vkcube and one click in the window picker (choose vkcube).
+Results go to compare-results/ in the repository.
 """
 import glob
-import json
 import os
 import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "m0-results" / time.strftime("%Y%m%d-%H%M%S")
+OUT = ROOT / "compare-results" / time.strftime("%Y%m%d-%H%M%S")
 KMIT = ROOT / "target" / "release" / "kmit"
 RATES = [60, 120, 180, 0]  # 0 = uncapped, to see the range
 PHASE_S = 15
@@ -159,35 +157,11 @@ def rates():
     return table
 
 
-def overlay():
-    print("\n>>> Overlay check: follow the text in the fullscreen window.\n")
-    window = subprocess.Popen(
-        [sys.executable, "-I", ROOT / "scripts" / "m0_fullscreen.py"],
-        stdout=subprocess.PIPE,
-        text=True,
-    )
-    time.sleep(3)
-    boxes = subprocess.Popen([KMIT, "overlay-test", "130"])
-    out, _ = window.communicate()
-    boxes.kill()
-    r = json.loads(out.strip().splitlines()[-1])
-    return [
-        f"Overlay over fullscreen Wayland window: visible = {r['answer']}, "
-        f"clicks passed through = {r['clicks_through_box']}, "
-        f"window was fullscreen = {r['was_fullscreen']}"
-    ]
-
-
 def main():
     subprocess.run(["cargo", "build", "-q", "--release"], cwd=ROOT, check=True)
     OUT.mkdir(parents=True)
-    report = []
-    for step in (rates, overlay):
-        try:
-            report += step() + [""]
-        except Exception as e:  # keep the other half of the results
-            report += [f"{step.__name__} FAILED: {e!r}", ""]
-        (OUT / "results.md").write_text("\n".join(report))
+    report = rates()
+    (OUT / "results.md").write_text("\n".join(report) + "\n")
     print("\n" + "\n".join(report))
     print(f"Saved to {OUT / 'results.md'}")
 

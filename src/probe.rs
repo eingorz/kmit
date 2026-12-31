@@ -1,4 +1,5 @@
-//! Milestone 0: print the FPS of a picked window and log every timestamp.
+//! `kmit probe`: print the FPS of a picked window and log every timestamp, to
+//! compare them with another tool.
 
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};

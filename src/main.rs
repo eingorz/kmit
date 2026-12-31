@@ -4,7 +4,6 @@ mod config;
 mod dmabuf;
 mod ipc;
 mod overlay;
-mod overlaytest;
 mod probe;
 mod render;
 mod sensors;
@@ -35,9 +34,8 @@ fn main() -> Result<()> {
         Some("run") => app::run(options(&args[1..])?),
         Some("settings") => settings::run(settings_options(&args[1..])?),
         Some("stop") => ipc::stop().map(drop),
-        // Development tools.
+        // Used by scripts/compare_mangohud.py.
         Some("probe") => probe::run(&args[1..]),
-        Some("overlay-test") => overlaytest::run(args.get(1).map_or(Ok(10), |s| s.parse())?),
         _ => bail!("unknown command\n\n{USAGE}"),
     }
 }
