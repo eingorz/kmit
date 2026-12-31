@@ -182,24 +182,7 @@ impl Stage {
         foot.append(&source);
         cell.append(&foot);
 
-        // Made-up frame data until something is measured; CPU and GPU
-        // readings are always real.
-        let intervals_ms = (0..1450)
-            .map(|i| match i % 310 {
-                140 => 19.0,
-                _ => 7.4 + (i * 37 % 11) as f32 * 0.04,
-            })
-            .collect();
-        let data = Data {
-            reading: Some(Reading {
-                fps: 132.0,
-                frametime_ms: 7.6,
-                low_1pct_fps: 96.0,
-            }),
-            average_fps: Some(128.0),
-            intervals_ms,
-            ..Data::default()
-        };
+        let data = sample();
         let mut stage = Self {
             cell,
             stack,
@@ -376,6 +359,27 @@ fn newest(intervals: &[f32], span_ms: f32) -> Vec<f32> {
         })
         .count();
     intervals[intervals.len() - count..].to_vec()
+}
+
+/// Made-up frame data until something is measured; CPU and GPU readings are
+/// always real.
+pub fn sample() -> Data {
+    let intervals_ms = (0..1450)
+        .map(|i| match i % 310 {
+            140 => 19.0,
+            _ => 7.4 + (i * 37 % 11) as f32 * 0.04,
+        })
+        .collect();
+    Data {
+        reading: Some(Reading {
+            fps: 132.0,
+            frametime_ms: 7.6,
+            low_1pct_fps: 96.0,
+        }),
+        average_fps: Some(128.0),
+        intervals_ms,
+        ..Data::default()
+    }
 }
 
 /// Sample frame data replaced by a running measurement's.

@@ -165,7 +165,7 @@ impl SimpleComponent for Settings {
             }
         };
         let width = options.width.unwrap_or(1080);
-        window.set_default_size(width, options.height.unwrap_or(866));
+        window.set_default_size(width, options.height.unwrap_or(880));
         let (bar, presets, undo, pick) = header(&sender);
         window.set_titlebar(Some(&bar));
 
@@ -351,9 +351,10 @@ impl Settings {
                 self.say("Measuring could not start. Run `kmit` in a terminal to see why.");
             }
         }
+        // Sample values stay unless something is measured.
+        self.stage.data = stage::sample();
         self.stage.data.sensors = self.stage.sensors.sample(self.config.gpu);
         self.status = ipc::status();
-        // Sample values stay when nothing is measured.
         self.live = self
             .status
             .as_deref()
