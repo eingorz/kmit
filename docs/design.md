@@ -49,7 +49,8 @@ more often than that, such as a spinner, counts as slow.
 
 **Time under the limit** is judged over stretches of one second of drawing, not
 frame by frame: compositor timestamps come in uneven pairs that would count half
-the frames at a 60 FPS cap as under 60.
+the frames at a 60 FPS cap as under 60. The figure is therefore good to about a second at each
+change of rate.
 
 **Comparing.** `kmit compare` keeps the average as the baseline; again replaces
 it; `kmit compare clear` removes it. The average is over the last 30 seconds of
