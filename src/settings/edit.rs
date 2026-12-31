@@ -1,143 +1,56 @@
-//! Changes to the rows and the undo history. Pure logic, no widgets.
+//! Changes to the metric list and the undo history. Pure logic, no widgets.
 
 use std::time::{Duration, Instant};
 
-use crate::config::{Config, Metric, Preset};
+use crate::config::{self, Config, Item, Metric, Preset};
 
 /// Changes of the same thing closer together than this are one undo step.
 const COALESCE: Duration = Duration::from_millis(800);
 const HISTORY: usize = 100;
 
-/// Metrics that belong on a row together.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Family {
-    Fps,
-    Graph,
-    Gpu,
-    Cpu,
-    Memory,
-}
+type List = Vec<(Item, Vec<Metric>)>;
 
-impl Family {
-    pub fn of(metric: Metric) -> Self {
-        use Metric::*;
-        match metric {
-            Fps | Frametime | Low1 | AvgFps => Self::Fps,
-            Graph => Self::Graph,
-            GpuUsage | GpuTemp | GpuPower => Self::Gpu,
-            CpuUsage | CpuTemp => Self::Cpu,
-            Vram | Ram => Self::Memory,
-        }
+/// Apply a change to the metric list. A preset whose overlay changes becomes
+/// `Custom`; the built-in one stays as it was.
+fn list(config: &mut Config, change: impl FnOnce(&mut List)) {
+    let mut entries = config.list();
+    let before = config.shown();
+    let order: Vec<Item> = entries.iter().map(|e| e.0).collect();
+    change(&mut entries);
+    let shown: Vec<Metric> = entries.iter().flat_map(|e| e.1.clone()).collect();
+    let new_order: Vec<Item> = entries.iter().map(|e| e.0).collect();
+    if new_order != order || shown != before {
+        config.order = new_order;
     }
-
-    /// What the options of a row with this family offer to switch.
-    pub fn metrics(self) -> &'static [Metric] {
-        use Metric::*;
-        match self {
-            Self::Fps => &[Fps, Frametime, Low1, AvgFps],
-            Self::Graph => &[],
-            Self::Gpu => &[GpuUsage, GpuTemp, GpuPower, Vram],
-            Self::Cpu => &[CpuUsage, CpuTemp, Ram],
-            Self::Memory => &[Vram, Ram],
-        }
-    }
-}
-
-/// Apply a change to the rows. A preset that is edited becomes `Custom`; the
-/// built-in one stays as it was. Returns what `change` returns.
-pub fn rows<T>(config: &mut Config, change: impl FnOnce(&mut Vec<Vec<Metric>>) -> T) -> T {
-    let before = config.active_rows();
-    let mut rows = before.clone();
-    let result = change(&mut rows);
-    if rows != before {
-        config.rows = rows;
+    if shown != before {
+        config.rows = config::lines(&shown);
         config.preset = Preset::Custom;
     }
-    result
 }
 
-/// Put an unused metric where its relatives are, else on a row of its own.
-/// Returns the row it ended up on.
-pub fn add(rows: &mut Vec<Vec<Metric>>, metric: Metric) -> usize {
-    if let Some(row) = rows.iter().position(|r| r.contains(&metric)) {
-        return row;
-    }
-    let family = Family::of(metric);
-    let has = |row: &Vec<Metric>, f: Family| row.iter().any(|&m| Family::of(m) == f);
-    let home = match family {
-        Family::Graph => None,
-        Family::Memory => {
-            // Beside the other memory value, else beside its processor.
-            let processor = if metric == Metric::Vram {
-                Family::Gpu
+/// Switch an entry of the list on or off.
+pub fn switch(config: &mut Config, item: Item, on: bool) {
+    list(config, |entries| {
+        if let Some(entry) = entries.iter_mut().find(|e| e.0 == item)
+            && entry.1.is_empty() == on
+        {
+            entry.1 = if on {
+                item.metrics().to_vec()
             } else {
-                Family::Cpu
+                Vec::new()
             };
-            rows.iter()
-                .position(|r| has(r, Family::Memory))
-                .or_else(|| rows.iter().position(|r| has(r, processor)))
         }
-        _ => rows.iter().position(|r| has(r, family)),
-    };
-    if let Some(row) = home {
-        rows[row].push(metric);
-        rows[row].sort_unstable();
-        return row;
-    }
-    let at = match family {
-        Family::Fps => 0,
-        // Under the FPS.
-        Family::Graph => rows
-            .iter()
-            .position(|r| has(r, Family::Fps))
-            .map_or(0, |row| row + 1),
-        _ => rows.len(),
-    };
-    rows.insert(at, vec![metric]);
-    at
+    });
 }
 
-/// Switch a metric on or off on one row. A metric shown elsewhere moves here,
-/// and a row left empty disappears. Returns where the row is afterwards.
-pub fn set(rows: &mut Vec<Vec<Metric>>, row: usize, metric: Metric, on: bool) -> Option<usize> {
-    if row >= rows.len() {
-        return None;
-    }
-    let mut row = row;
-    if !on {
-        rows[row].retain(|&m| m != metric);
-    } else if !rows[row].contains(&metric) {
-        rows[row].push(metric);
-        rows[row].sort_unstable();
-        let mut i = 0;
-        while i < rows.len() {
-            if i != row {
-                rows[i].retain(|&m| m != metric);
-                if rows[i].is_empty() {
-                    rows.remove(i);
-                    row -= usize::from(i < row);
-                    continue;
-                }
-            }
-            i += 1;
+/// Move the entry at `from` to `to`.
+pub fn move_item(config: &mut Config, from: usize, to: usize) {
+    list(config, |entries| {
+        if from < entries.len() {
+            let entry = entries.remove(from);
+            entries.insert(to.min(entries.len()), entry);
         }
-    }
-    if rows[row].is_empty() {
-        rows.remove(row);
-        return None;
-    }
-    Some(row)
-}
-
-/// Move a row; returns its new index.
-pub fn move_row(rows: &mut Vec<Vec<Metric>>, from: usize, to: usize) -> usize {
-    if from >= rows.len() {
-        return from;
-    }
-    let row = rows.remove(from);
-    let to = to.min(rows.len());
-    rows.insert(to, row);
-    to
+    });
 }
 
 #[derive(Default)]
@@ -183,52 +96,63 @@ mod tests {
     use super::*;
     use Metric::*;
 
-    #[test]
-    fn editing_a_preset_makes_it_custom_and_keeps_the_original() {
-        let mut config = Config {
+    fn full() -> Config {
+        Config {
             preset: Preset::Full,
             ..Config::default()
-        };
-        rows(&mut config, |r| r.remove(1));
+        }
+    }
+
+    #[test]
+    fn editing_a_preset_makes_it_custom_and_keeps_the_original() {
+        let mut config = full();
+        switch(&mut config, Item::Graph, false);
         assert_eq!(config.preset, Preset::Custom);
-        assert!(!config.active_rows().concat().contains(&Graph));
+        assert!(!config.shown().contains(&Graph));
         assert!(Preset::Full.rows().unwrap().concat().contains(&Graph));
+        // Back in the same place.
+        switch(&mut config, Item::Graph, true);
+        assert_eq!(config.lines(), full().lines());
     }
 
     #[test]
-    fn an_edit_that_changes_nothing_keeps_the_preset() {
-        let mut config = Config::default();
-        rows(&mut config, |r| move_row(r, 0, 0));
-        assert_eq!(config.preset, Preset::Compact);
+    fn an_edit_that_changes_nothing_on_screen_keeps_the_preset() {
+        let mut config = full();
+        move_item(&mut config, 0, 0);
+        switch(&mut config, Item::Fps, true);
+        assert_eq!(config, full());
+        // Moving an entry that is off changes only the list.
+        move_item(&mut config, 10, 0);
+        assert_eq!(config.preset, Preset::Full);
+        assert_eq!(config.list()[0].0, Item::Low1);
     }
 
     #[test]
-    fn added_metrics_join_their_family() {
-        let mut r = Preset::Compact.rows().unwrap();
-        assert_eq!(add(&mut r, Graph), 1);
-        assert_eq!(add(&mut r, GpuTemp), 2);
-        assert_eq!(add(&mut r, Vram), 2);
-        assert_eq!(add(&mut r, Ram), 2, "beside VRAM");
-        assert_eq!(add(&mut r, Low1), 0);
-        assert_eq!(r[2], [GpuUsage, GpuTemp, Vram, CpuUsage, Ram]);
-        let mut empty = Vec::new();
-        assert_eq!(add(&mut empty, CpuTemp), 0);
+    fn moving_regroups_the_lines() {
+        let mut config = full();
+        move_item(&mut config, 4, 6);
+        assert_eq!(
+            config.lines()[2..5],
+            [vec![GpuUsage, GpuPower], vec![CpuUsage], vec![GpuTemp]]
+        );
+        move_item(&mut config, 0, 99);
+        assert_eq!(config.list()[10].0, Item::Fps);
     }
 
     #[test]
-    fn switching_moves_and_removes() {
-        let mut r = vec![vec![Fps], vec![Vram], vec![GpuUsage]];
-        assert_eq!(set(&mut r, 2, Vram, true), Some(1));
-        assert_eq!(r, [vec![Fps], vec![GpuUsage, Vram]]);
-        assert_eq!(set(&mut r, 0, Fps, false), None);
-        assert_eq!(r, [vec![GpuUsage, Vram]]);
-    }
-
-    #[test]
-    fn rows_move_within_bounds() {
-        let mut r = vec![vec![Fps], vec![Graph], vec![Ram]];
-        assert_eq!(move_row(&mut r, 0, 9), 2);
-        assert_eq!(r, [vec![Graph], vec![Ram], vec![Fps]]);
+    fn a_lone_memory_value_stays_alone_when_moved() {
+        let mut config = Config {
+            preset: Preset::Custom,
+            rows: vec![vec![Fps], vec![Vram]],
+            ..Config::default()
+        };
+        let at = config
+            .list()
+            .iter()
+            .position(|e| e.0 == Item::Memory)
+            .unwrap();
+        move_item(&mut config, at, 0);
+        assert_eq!(config.shown(), [Vram, Fps]);
     }
 
     #[test]

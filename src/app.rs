@@ -42,9 +42,13 @@ pub fn run(options: Options) -> Result<()> {
     };
     {
         let (stop, stats) = (stop.clone(), stats.clone());
+        let capturing = capturing.clone();
         ipc::serve(
             move || stop(),
             move || {
+                if !capturing.load(Ordering::SeqCst) {
+                    return ipc::PICKING.into();
+                }
                 let now = monotonic_ns();
                 let stats = stats.lock().unwrap();
                 stats::encode(

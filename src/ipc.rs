@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 
+pub const PICKING: &str = "picking";
+
 fn path() -> Result<PathBuf> {
     let dir = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
     Ok(PathBuf::from(dir).join("kmit.sock"))
@@ -25,7 +27,8 @@ pub fn stop() -> Result<bool> {
     Ok(true)
 }
 
-/// What a running instance is measuring, for the settings preview.
+/// What a running instance reports: `None` without one, else what it is
+/// measuring, `picking` while its window picker is open, or nothing.
 pub fn status() -> Option<String> {
     let mut stream = UnixStream::connect(path().ok()?).ok()?;
     let timeout = Some(Duration::from_millis(200));
@@ -35,7 +38,7 @@ pub fn status() -> Option<String> {
     stream.shutdown(std::net::Shutdown::Write).ok()?;
     let mut reply = String::new();
     stream.read_to_string(&mut reply).ok()?;
-    (!reply.is_empty()).then_some(reply)
+    Some(reply)
 }
 
 /// Replace any running instance, call `on_stop` when asked to quit and answer

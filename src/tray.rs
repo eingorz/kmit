@@ -89,7 +89,7 @@ fn icon(size: u32) -> Option<ksni::Icon> {
         path.line_to(*x, *y);
     }
     let mut paint = Paint::default();
-    paint.set_color(Color::from_rgba8(0x8F, 0xB4, 0xD9, 0xFF));
+    paint.set_color(Color::from_rgba8(0xED, 0xED, 0xED, 0xFF));
     paint.anti_alias = true;
     let stroke = Stroke {
         width: 3.0,

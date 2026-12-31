@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 /// Bundled with kmit.
-pub const DEFAULT_FONT: &str = "IBM Plex Sans Condensed";
+pub const DEFAULT_FONT: &str = "Geist Mono";
 
 /// Anything the overlay can show.
 /// The declaration order is the order within a row.
@@ -30,6 +30,99 @@ pub enum Metric {
     Ram,
 }
 
+impl Metric {
+    /// Metrics of one group that follow each other share an overlay line.
+    fn group(self) -> u8 {
+        use Metric::*;
+        match self {
+            Fps | Frametime => 0,
+            Graph => 1,
+            GpuUsage | GpuTemp | GpuPower => 2,
+            CpuUsage | CpuTemp => 3,
+            Vram => 4,
+            Ram => 5,
+            AvgFps => 6,
+            Low1 => 7,
+        }
+    }
+}
+
+/// An entry of the metric list in the settings. Memory is VRAM and RAM.
+/// The declaration order is the list's initial order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Item {
+    Fps,
+    Frametime,
+    Graph,
+    GpuUsage,
+    GpuTemp,
+    GpuPower,
+    CpuUsage,
+    CpuTemp,
+    Memory,
+    AvgFps,
+    #[serde(rename = "low-1pct")]
+    Low1,
+}
+
+impl Item {
+    pub const ALL: [Item; 11] = [
+        Self::Fps,
+        Self::Frametime,
+        Self::Graph,
+        Self::GpuUsage,
+        Self::GpuTemp,
+        Self::GpuPower,
+        Self::CpuUsage,
+        Self::CpuTemp,
+        Self::Memory,
+        Self::AvgFps,
+        Self::Low1,
+    ];
+
+    pub fn of(metric: Metric) -> Self {
+        match metric {
+            Metric::Fps => Self::Fps,
+            Metric::Frametime => Self::Frametime,
+            Metric::Graph => Self::Graph,
+            Metric::GpuUsage => Self::GpuUsage,
+            Metric::GpuTemp => Self::GpuTemp,
+            Metric::GpuPower => Self::GpuPower,
+            Metric::CpuUsage => Self::CpuUsage,
+            Metric::CpuTemp => Self::CpuTemp,
+            Metric::Vram | Metric::Ram => Self::Memory,
+            Metric::AvgFps => Self::AvgFps,
+            Metric::Low1 => Self::Low1,
+        }
+    }
+
+    /// What switching the entry on shows.
+    pub fn metrics(self) -> &'static [Metric] {
+        match self {
+            Self::Fps => &[Metric::Fps],
+            Self::Frametime => &[Metric::Frametime],
+            Self::Graph => &[Metric::Graph],
+            Self::GpuUsage => &[Metric::GpuUsage],
+            Self::GpuTemp => &[Metric::GpuTemp],
+            Self::GpuPower => &[Metric::GpuPower],
+            Self::CpuUsage => &[Metric::CpuUsage],
+            Self::CpuTemp => &[Metric::CpuTemp],
+            Self::Memory => &[Metric::Vram, Metric::Ram],
+            Self::AvgFps => &[Metric::AvgFps],
+            Self::Low1 => &[Metric::Low1],
+        }
+    }
+}
+
+/// The overlay's lines for metrics in reading order.
+pub fn lines(metrics: &[Metric]) -> Vec<Vec<Metric>> {
+    metrics
+        .chunk_by(|a, b| a.group() == b.group())
+        .map(<[Metric]>::to_vec)
+        .collect()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Preset {
@@ -48,13 +141,14 @@ impl Preset {
         use Metric::*;
         match self {
             Self::Minimal => Some(vec![vec![Fps]]),
-            Self::Compact => Some(vec![vec![Fps, Frametime], vec![GpuUsage, CpuUsage]]),
+            Self::Compact => Some(vec![vec![Fps, Frametime], vec![GpuUsage], vec![CpuUsage]]),
             Self::Full => Some(vec![
                 vec![Fps, Frametime],
                 vec![Graph],
                 vec![GpuUsage, GpuTemp, GpuPower],
                 vec![CpuUsage, CpuTemp],
-                vec![Vram, Ram],
+                vec![Vram],
+                vec![Ram],
             ]),
             Self::Custom => None,
         }
@@ -109,7 +203,7 @@ impl Default for Graph {
     fn default() -> Self {
         Self {
             seconds: 3.0,
-            height: 2.0,
+            height: 2.1,
             max_ms: 0.0,
         }
     }
@@ -160,15 +254,15 @@ impl Default for Style {
     fn default() -> Self {
         Self {
             font: DEFAULT_FONT.into(),
-            size: 16.0,
-            opacity: 0.8,
-            radius: 4.0,
-            background: "#0A0B0D".into(),
-            text: "#E8E9EB".into(),
+            size: 15.0,
+            opacity: 0.88,
+            radius: 6.0,
+            background: "#080808".into(),
+            text: "#F2F2F2".into(),
             warn_below: 60.0,
-            warn_color: "#E0B465".into(),
+            warn_color: "#F5B544".into(),
             bad_below: 30.0,
-            bad_color: "#E5736B".into(),
+            bad_color: "#FF6166".into(),
         }
     }
 }
@@ -179,6 +273,10 @@ pub struct Config {
     pub preset: Preset,
     /// Rows of the `custom` preset.
     pub rows: Vec<Vec<Metric>>,
+    /// Order of the metric list in the settings, including what is switched
+    /// off; empty until the list is changed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub order: Vec<Item>,
     /// How often the numbers change.
     pub interval_ms: u64,
     /// Which GPU to report, in discovery order (discrete cards first).
@@ -194,6 +292,7 @@ impl Default for Config {
         Self {
             preset: Preset::default(),
             rows: Preset::Compact.rows().unwrap_or_default(),
+            order: Vec::new(),
             interval_ms: 250,
             gpu: 0,
             placement: Placement::default(),
@@ -207,6 +306,57 @@ impl Default for Config {
 impl Config {
     pub fn active_rows(&self) -> Vec<Vec<Metric>> {
         self.preset.rows().unwrap_or_else(|| self.rows.clone())
+    }
+
+    /// Shown metrics in reading order, each once.
+    pub fn shown(&self) -> Vec<Metric> {
+        let mut shown = Vec::new();
+        for metric in self.active_rows().into_iter().flatten() {
+            if !shown.contains(&metric) {
+                shown.push(metric);
+            }
+        }
+        shown
+    }
+
+    /// The overlay's lines, see [`lines`].
+    pub fn lines(&self) -> Vec<Vec<Metric>> {
+        lines(&self.shown())
+    }
+
+    /// Every entry with what it shows, in list order. Entries that are off
+    /// keep their place; the others follow the order of the overlay.
+    pub fn list(&self) -> Vec<(Item, Vec<Metric>)> {
+        let mut shown: Vec<(Item, Vec<Metric>)> = Vec::new();
+        for metric in self.shown() {
+            let item = Item::of(metric);
+            match shown.iter_mut().find(|(i, _)| *i == item) {
+                Some((_, metrics)) => metrics.push(metric),
+                None => shown.push((item, vec![metric])),
+            }
+        }
+        let mut order = Vec::new();
+        for &item in self.order.iter().chain(&Item::ALL) {
+            if !order.contains(&item) {
+                order.push(item);
+            }
+        }
+        let is_shown: Vec<bool> = order
+            .iter()
+            .map(|i| shown.iter().any(|(s, _)| s == i))
+            .collect();
+        let mut shown = shown.into_iter();
+        order
+            .into_iter()
+            .zip(is_shown)
+            .filter_map(|(item, on)| {
+                if on {
+                    shown.next()
+                } else {
+                    Some((item, Vec::new()))
+                }
+            })
+            .collect()
     }
 
     /// A missing file is the default configuration.
@@ -300,7 +450,7 @@ mod tests {
         let c: Config = toml::from_str("preset = \"full\"\n[style]\nsize = 20").unwrap();
         assert_eq!(c.preset, Preset::Full);
         assert_eq!(c.style.size, 20.0);
-        assert_eq!(c.style.opacity, 0.8);
+        assert_eq!(c.style.opacity, 0.88);
         assert_eq!(c.interval_ms, 250);
     }
 
@@ -358,5 +508,92 @@ mod tests {
         assert!(!watcher.poll(), "a broken file keeps the last good value");
         assert_eq!(watcher.config, config);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// As written by 0.1.0, which saved every field.
+    const V0_1: &str = r##"
+preset = "custom"
+rows = [["graph"], ["fps"], ["gpu-usage", "vram", "cpu-usage"]]
+interval_ms = 500
+gpu = 1
+
+[placement]
+monitor = "DP-2"
+anchor = "bottom-right"
+margin = 80
+
+[style]
+font = "IBM Plex Sans Condensed"
+size = 22.0
+opacity = 0.5
+radius = 4.0
+background = "#0A0B0D"
+text = "#E8E9EB"
+warn_below = 90.0
+warn_color = "#123456"
+bad_below = 45.0
+bad_color = "#654321"
+
+[graph]
+seconds = 5.0
+height = 2.0
+max_ms = 30.0
+
+[preview]
+backdrop = "light"
+"##;
+
+    #[test]
+    fn a_0_1_0_file_keeps_its_settings() {
+        use Metric::*;
+        let c: Config = toml::from_str(V0_1).unwrap();
+        assert_eq!((c.interval_ms, c.gpu), (500, 1));
+        assert_eq!(c.placement.monitor.as_deref(), Some("DP-2"));
+        assert_eq!(c.placement.margin, 80);
+        assert_eq!(c.style.font, "IBM Plex Sans Condensed");
+        assert_eq!(c.style.warn_color, "#123456");
+        assert_eq!(c.graph.max_ms, 30.0);
+        assert_eq!(c.shown(), [Graph, Fps, GpuUsage, Vram, CpuUsage]);
+        assert_eq!(
+            c.lines(),
+            [
+                vec![Graph],
+                vec![Fps],
+                vec![GpuUsage],
+                vec![Vram],
+                vec![CpuUsage]
+            ]
+        );
+        // Saving it again loses nothing.
+        let text = toml::to_string(&c).unwrap();
+        assert_eq!(toml::from_str::<Config>(&text).unwrap(), c);
+    }
+
+    #[test]
+    fn neighbours_of_one_group_share_a_line() {
+        use Metric::*;
+        assert_eq!(
+            lines(&[Fps, Frametime, GpuUsage, GpuPower, CpuUsage, GpuTemp]),
+            [
+                vec![Fps, Frametime],
+                vec![GpuUsage, GpuPower],
+                vec![CpuUsage],
+                vec![GpuTemp]
+            ]
+        );
+    }
+
+    #[test]
+    fn entries_that_are_off_keep_their_place() {
+        let c = Config {
+            preset: Preset::Custom,
+            rows: vec![vec![Metric::CpuUsage], vec![Metric::Fps]],
+            ..Config::default()
+        };
+        let list = c.list();
+        assert_eq!(list.len(), Item::ALL.len());
+        assert_eq!(list[0].0, Item::CpuUsage);
+        assert_eq!(list[1], (Item::Frametime, vec![]));
+        assert_eq!(list[6].0, Item::Fps);
     }
 }

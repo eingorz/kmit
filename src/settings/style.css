@@ -1,95 +1,175 @@
-/* Dark bento, Linear-like. Spacing in multiples of 4, no shadows or gradients. */
+/* One neutral surface divided by 1 px lines. White is the only accent; colour
+   is left to the FPS limits. */
 window.kmit {
-  background: #0A0B0D;
-  color: #E8E9EB;
-  font-family: "Inter";
+  background: #0a0a0a;
+  color: #ededed;
+  font-family: "Geist";
   font-size: 13px;
+  -gtk-icon-style: symbolic;
 }
+window.kmit.csd { border: 1px solid #3a3a3a; border-radius: 12px; }
 .kmit * { box-shadow: none; text-shadow: none; background-image: none; }
 .kmit label { color: inherit; }
-.kmit button.chip { padding: 2px 8px; }
-.kmit headerbar {
-  background: #0A0B0D;
-  border: none;
-  border-bottom: 1px solid #22252A;
-  min-height: 44px;
-  padding: 0 8px;
+.kmit .mono, .kmit .mono label { font-family: "Geist Mono"; font-feature-settings: "tnum"; }
+.kmit label.dim, .kmit .bar, .kmit label.value, .kmit .option, .kmit .field { color: #a1a1a1; }
+.kmit label.heading { color: #ededed; font-weight: 500; }
+
+.kmit .titlebar { background: #0a0a0a; border: none; min-height: 0; padding: 0; }
+.kmit .header {
+  min-height: 56px;
+  padding: 0 12px 0 20px;
+  border-bottom: 1px solid #232323;
 }
-.kmit .app-name { font-weight: 600; margin-left: 4px; }
-.kmit .tile {
-  background: #111316;
-  border: 1px solid #22252A;
-  border-radius: 10px;
-  padding: 16px;
-}
-.kmit .tile-title { font-weight: 500; }
-.kmit .value { font-feature-settings: "tnum"; }
+.kmit .app-name { font-weight: 600; font-size: 15px; letter-spacing: -0.3px; }
+
+/* Buttons. */
 .kmit button {
   background: none;
-  background-image: none;
-  border: 1px solid #22252A;
-  border-radius: 6px;
-  color: #E8E9EB;
-  font-weight: 400;
-  min-height: 24px;
-  padding: 2px 10px;
-  transition: background-color 100ms, border-color 100ms;
-}
-.kmit button:hover { background: #1A1D21; }
-.kmit button:checked { border-color: #8FB4D9; color: #8FB4D9; background: #161C23; }
-.kmit button:disabled { color: #5B6068; background: none; }
-.kmit label.secondary { color: #8C9199; }
-.kmit button.flat { border-color: transparent; }
-.kmit windowcontrols button { border: none; }
-/* GTK marks every ancestor of the focused control too, so the controls are
-   named one by one. */
-.kmit button:focus-visible, .kmit checkbutton:focus-visible, .kmit .canvas:focus-visible, .kmit .map:focus-visible,
-.kmit scale:focus-visible slider, .kmit spinbutton:focus-within, .kmit entry:focus-within {
-  outline: 2px solid #8FB4D9;
-  outline-offset: 1px;
-}
-.kmit .page { padding: 12px; }
-.kmit .canvas { border-radius: 6px; }
-.kmit .notice { border: 1px solid #E0B465; border-radius: 6px; padding: 8px 12px; }
-.kmit scale { padding: 0; min-height: 20px; }
-.kmit scale trough { background: #22252A; border: none; margin: 0; min-height: 4px; border-radius: 2px; }
-.kmit scale highlight { background: #8C9199; border: none; margin: 0; min-width: 0; min-height: 4px; }
-.kmit scale slider {
-  background: #E8E9EB;
   border: none;
-  min-width: 12px;
-  min-height: 12px;
-  margin: -4px;
   border-radius: 6px;
+  color: #ededed;
+  font-weight: 400;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  transition: background-color 100ms, color 100ms, border-color 100ms;
 }
-.kmit spinbutton, .kmit entry, .kmit dropdown > button, .kmit menubutton > button {
-  background: none;
-  border: 1px solid #22252A;
-  border-radius: 6px;
-  color: #E8E9EB;
-  min-height: 24px;
+.kmit button.icon { min-width: 32px; min-height: 32px; border-radius: 7px; color: #a1a1a1; font-size: 15px; }
+.kmit button.icon:hover { background: #171717; color: #ededed; }
+.kmit button.icon:disabled { color: #555555; }
+.kmit button.primary {
+  background: #ededed;
+  color: #0a0a0a;
+  min-height: 32px;
+  padding: 0 13px;
+  border-radius: 7px;
+  font-weight: 500;
 }
-.kmit spinbutton button { border: none; border-radius: 0; min-width: 20px; padding: 0 2px; }
-.kmit spinbutton text { min-width: 0; padding: 0 6px; }
-.kmit entry { padding: 2px 8px; }
-.kmit dropdown > button { padding: 2px 8px; }
-.kmit button.swatch, .kmit menubutton.swatch > button { padding: 2px; min-width: 24px; }
-.kmit popover > contents, .kmit popover > arrow {
-  background: #111316;
-  border: 1px solid #22252A;
-  color: #E8E9EB;
+.kmit button.primary:hover { background: #ffffff; }
+.kmit button.primary:disabled { background: #2e2e2e; color: #a1a1a1; }
+
+.kmit .seg { background: #000000; border: 1px solid #232323; border-radius: 8px; padding: 2px; }
+.kmit .seg button { min-height: 26px; padding: 0 11px; color: #a1a1a1; }
+.kmit .seg button:hover { color: #ededed; }
+.kmit .seg button:checked { background: #262626; color: #ffffff; }
+
+/* The cells. */
+.kmit .bar { min-height: 52px; padding: 0 20px; }
+.kmit .stagecell { border-right: 1px solid #232323; }
+.kmit.narrow .stagecell { border-right: none; border-bottom: 1px solid #232323; }
+.kmit .stage { margin: 0 20px; border: 1px solid #232323; border-radius: 8px; }
+.kmit .foot { padding: 12px 20px 16px; color: #7d7d7d; }
+.kmit button.marker { margin: 6px; min-width: 28px; min-height: 28px; }
+.kmit .marker .square {
+  min-width: 5px;
+  min-height: 5px;
+  border: 1px solid #8a8a8a;
+  border-radius: 2px;
+  background: #1b1b1b;
 }
-.kmit popover > contents { border-radius: 10px; padding: 8px; }
-.kmit popover listview { background: none; }
-.kmit popover row { border-radius: 6px; }
-.kmit popover row:hover { background: #1A1D21; }
-.kmit popover row:selected { background: #161C23; color: #8FB4D9; }
-.kmit checkbutton { min-height: 24px; padding: 0; }
-.kmit checkbutton check {
-  background: none;
-  border: 1px solid #5B6068;
-  border-radius: 4px;
+.kmit .stage.light .marker .square { border-color: #555555; background: #d9d9d6; }
+.kmit .stage button.marker:hover .square { border-color: #ffffff; background: #ffffff; }
+.kmit .stage.light button.marker:hover .square { border-color: #000000; background: #000000; }
+/* The chosen place is where the overlay is. */
+.kmit .stage button.marker:checked .square { opacity: 0; }
+.kmit .stage.light button:focus-visible { outline-color: #000000; }
+
+.kmit .metrics { min-width: 340px; }
+.kmit .list { padding: 0 8px 8px; }
+.kmit .metric { min-height: 38px; padding: 0 12px 0 8px; border-radius: 7px; }
+.kmit .metric:hover { background: #171717; }
+.kmit .metric .handle { min-width: 20px; color: #6a6a6a; letter-spacing: -2px; font-size: 12px; }
+.kmit .metric .name { color: #ededed; }
+.kmit .metric.off .name, .kmit .metric.off .value { color: #888888; }
+
+.kmit switch {
+  background: #2e2e2e;
+  border: none;
+  border-radius: 9px;
+  padding: 2px;
+  min-width: 26px;
+  min-height: 14px;
+  margin: 0 2px;
+  font-size: 1px;
+  outline-offset: 2px;
+}
+.kmit switch > image { color: transparent; -gtk-icon-size: 1px; }
+.kmit switch > slider {
+  background: #8f8f8f;
+  border: none;
+  border-radius: 50%;
   min-width: 14px;
   min-height: 14px;
+  margin: 0;
 }
-.kmit checkbutton check:checked { background: #8FB4D9; border-color: #8FB4D9; color: #0A0B0D; }
+.kmit switch:checked { background: #ededed; }
+.kmit switch:checked > slider { background: #0a0a0a; }
+
+.kmit .option { margin: 0 20px; min-height: 36px; }
+.kmit .option.first { border-top: 1px solid #232323; min-height: 44px; }
+.kmit .option.last { margin-bottom: 10px; }
+
+.kmit dropdown > button { padding: 2px 0 2px 6px; color: #ededed; min-height: 24px; }
+.kmit dropdown > button:hover { background: #171717; }
+.kmit dropdown arrow { color: #8a8a8a; -gtk-icon-size: 12px; }
+
+.kmit .low { border-top: 1px solid #232323; }
+.kmit .cell { padding: 18px 20px 22px; }
+.kmit .cell > label.heading { margin-bottom: 10px; }
+.kmit .thresholds { min-width: 300px; border-left: 1px solid #232323; }
+.kmit.narrow .thresholds { border-left: none; border-top: 1px solid #232323; }
+
+.kmit .field { min-height: 34px; }
+.kmit label.fieldname { min-width: 76px; }
+.kmit label.readout { min-width: 52px; color: #ededed; }
+.kmit scale { padding: 0; min-height: 18px; }
+.kmit scale trough { background: #333333; border: none; margin: 0; min-height: 2px; border-radius: 0; }
+.kmit scale highlight { background: #ededed; border: none; margin: 0; min-width: 0; min-height: 2px; }
+.kmit scale slider {
+  background: #ffffff;
+  border: none;
+  min-width: 4px;
+  min-height: 16px;
+  margin: -7px -2px;
+  border-radius: 2px;
+}
+
+.kmit menubutton.swatch > button { padding: 0; min-width: 20px; min-height: 20px; border-radius: 5px; }
+.kmit button.swatch { padding: 2px; }
+
+.kmit .scale { margin-top: 22px; }
+.kmit .scale menubutton > button { padding: 0; min-width: 36px; border-radius: 5px; color: #ededed; }
+.kmit .scale .line { min-width: 2px; min-height: 16px; background: #ffffff; margin-bottom: 2px; }
+.kmit label.note { color: #7d7d7d; margin-top: 2px; }
+
+/* Keyboard focus. GTK marks every ancestor of the focused control too, so the
+   controls are named one by one. */
+.kmit button:focus-visible, .kmit switch:focus-visible, .kmit scale:focus-visible slider,
+.kmit spinbutton:focus-within, .kmit entry:focus-within {
+  outline: 2px solid #ffffff;
+  outline-offset: 1px;
+}
+
+.kmit .notice { border: 1px solid #f5b544; border-radius: 7px; padding: 8px 12px; margin: 12px 20px; }
+
+.kmit spinbutton, .kmit entry {
+  background: #000000;
+  border: 1px solid #232323;
+  border-radius: 6px;
+  color: #ededed;
+  min-height: 26px;
+}
+.kmit spinbutton button { border-radius: 0; min-width: 22px; padding: 0 2px; }
+.kmit spinbutton text { min-width: 0; padding: 0 6px; }
+.kmit entry { padding: 0 8px; }
+.kmit popover > contents, .kmit popover > arrow {
+  background: #0a0a0a;
+  border: 1px solid #3a3a3a;
+  color: #ededed;
+}
+.kmit popover > contents { border-radius: 8px; padding: 8px; }
+.kmit popover listview { background: none; }
+.kmit popover row { border-radius: 6px; }
+.kmit popover row:hover { background: #171717; }
+.kmit popover row:selected { background: #262626; color: #ffffff; }
+.kmit tooltip { background: #171717; }

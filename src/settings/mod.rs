@@ -1,10 +1,10 @@
-//! `kmit settings`: one screen of tiles. Every change is written to the config
-//! file at once, where a running overlay picks it up.
+//! `kmit settings`: one surface divided by lines. Every change is written to the
+//! config file at once, where a running overlay picks it up.
 
-mod canvas;
 mod edit;
-mod inspector;
-mod placement;
+mod metrics;
+mod stage;
+mod thresholds;
 mod widgets;
 
 use std::path::PathBuf;
@@ -14,14 +14,21 @@ use anyhow::Result;
 use relm4::gtk::{self, gdk, gio, glib, pango, prelude::*};
 use relm4::{ComponentParts, RelmApp, SimpleComponent};
 
-use crate::config::{self, Anchor, Backdrop, Config, DEFAULT_FONT, Metric, Preset};
-use widgets::{Sender, clear, color, label, named, row, slider, tile};
+use crate::config::{self, Anchor, Backdrop, Config, DEFAULT_FONT, Item, Preset};
+use crate::ipc;
+use widgets::{
+    Quiet, Sender, Swatch, dropdown, hbox, label, segment, segmented, spacer, spoken, vbox,
+};
 
-/// Below this window width the tiles stack in one column.
-const NARROW: i32 = 860;
-/// Roughly the width of the narrowest "Add" tile.
-const CHIP_LINE: usize = 290;
-const INTER: &[u8] = include_bytes!("../../assets/fonts/Inter.ttf");
+/// Below this window width everything stacks in one column.
+const NARROW: i32 = 822;
+const FONTS: [(&str, &[u8]); 2] = [
+    ("Geist", include_bytes!("../../assets/fonts/Geist.ttf")),
+    (
+        "GeistMono",
+        include_bytes!("../../assets/fonts/GeistMono.ttf"),
+    ),
+];
 
 #[derive(Debug, Clone, Default)]
 pub struct Options {
@@ -44,43 +51,28 @@ pub fn run(options: Options) -> Result<()> {
     Ok(())
 }
 
-fn metric_name(metric: Metric) -> &'static str {
-    match metric {
-        Metric::Fps => "FPS",
-        Metric::Frametime => "Frametime",
-        Metric::Low1 => "1% low (approximate)",
-        Metric::AvgFps => "Average FPS",
-        Metric::Graph => "Graph",
-        Metric::GpuUsage => "GPU load",
-        Metric::GpuTemp => "GPU temperature",
-        Metric::GpuPower => "GPU power",
-        Metric::Vram => "VRAM",
-        Metric::CpuUsage => "CPU load",
-        Metric::CpuTemp => "CPU temperature",
-        Metric::Ram => "RAM",
-    }
-}
-
 type Change = Box<dyn Fn(&mut Config)>;
 
 pub enum Msg {
     /// A change of one setting; the name groups undo steps.
     Edit(&'static str, Change),
     Preset(Preset),
-    Select(Option<usize>),
+    Switch(Item, bool),
     Move {
         from: usize,
         to: usize,
         drag: bool,
     },
     DragEnd,
-    Add(Metric),
-    /// Switch a metric of the selected row.
-    Show(Metric, bool),
-    RemoveRow,
     Place(Option<String>, Option<Anchor>),
+    Anchor(Anchor),
+    Step(Anchor, (i32, i32)),
     Backdrop(Backdrop),
     Image(PathBuf),
+    Monitors,
+    Narrow(bool),
+    /// Pick a window, or stop measuring it.
+    Pick,
     Undo,
     Tick,
 }
@@ -100,24 +92,47 @@ impl std::fmt::Debug for Msg {
     }
 }
 
+/// A slider with its value, for one number of the config.
+struct Slider {
+    scale: gtk::Scale,
+    readout: gtk::Label,
+    /// The usual range; it grows to take a value the file has.
+    range: (f64, f64),
+    unit: &'static str,
+    read: fn(&Config) -> f64,
+}
+
+struct Appearance {
+    sliders: Vec<Slider>,
+    fonts: Vec<String>,
+    font: gtk::DropDown,
+    text: Swatch,
+    background: Swatch,
+}
+
 pub struct Settings {
     config: Config,
     path: PathBuf,
     /// The file could not be read; it is copied aside before the first write.
     broken: bool,
     history: edit::History,
-    selected: Option<usize>,
-    gpus: Vec<String>,
-    fonts: Vec<String>,
-    canvas: canvas::Canvas,
+    /// What a running measurement last reported.
+    status: Option<String>,
+    live: bool,
+    quiet: Quiet,
+    stage: stage::Stage,
+    metrics: metrics::Metrics,
+    appearance: Appearance,
+    thresholds: thresholds::Thresholds,
     window: gtk::Window,
     presets: [(Preset, gtk::ToggleButton); 4],
     undo: gtk::Button,
+    pick: gtk::Button,
+    /// The `kmit run` started from here, until it ends.
+    child: Option<std::process::Child>,
     notice: gtk::Label,
-    inspector: gtk::Box,
-    placement: gtk::Box,
-    appearance: gtk::Box,
-    add: gtk::Box,
+    /// The two halves that turn from side by side to stacked.
+    halves: [gtk::Box; 2],
 }
 
 impl SimpleComponent for Settings {
@@ -135,7 +150,7 @@ impl SimpleComponent for Settings {
         load_look(&window);
         let path = options.config.clone().unwrap_or_else(config::default_path);
         let notice = label("", "notice");
-        notice.set_max_width_chars(-1);
+        notice.set_wrap(true);
         notice.set_visible(false);
         let (config, broken) = match Config::load(&path) {
             Ok(config) => (config, false),
@@ -149,63 +164,64 @@ impl SimpleComponent for Settings {
                 (Config::default(), true)
             }
         };
-        window.set_default_size(options.width.unwrap_or(1040), options.height.unwrap_or(880));
-        let (bar, presets, undo) = header(&sender);
+        let width = options.width.unwrap_or(1080);
+        window.set_default_size(width, options.height.unwrap_or(866));
+        let (bar, presets, undo, pick) = header(&sender);
         window.set_titlebar(Some(&bar));
 
-        let canvas = canvas::Canvas::new(&sender);
-        canvas.tile.set_hexpand(true);
-        let gpus = canvas.sensors.gpu_names();
-        let inspector = tile();
-        let placement = tile();
-        let appearance = tile();
-        let add = tile();
+        let quiet = Quiet::default();
+        let stage = stage::Stage::new(&sender);
+        let metrics = metrics::Metrics::new(&stage.sensors.gpu_names(), &quiet, &sender);
+        let (cell, appearance) = appearance(&window, &config, &quiet, &sender);
+        let thresholds = thresholds::Thresholds::new(&quiet, &sender);
 
-        let grid = gtk::Grid::builder()
-            .row_spacing(12)
-            .column_spacing(12)
-            .build();
-        let tiles = [
-            canvas.tile.clone(),
-            inspector.clone(),
-            placement.clone(),
-            appearance.clone(),
-            add.clone(),
-        ];
-        responsive(&window, &grid, tiles);
-        let page = gtk::Box::new(gtk::Orientation::Vertical, 12);
-        page.add_css_class("page");
+        let top = hbox(0, "top");
+        top.append(&stage.cell);
+        top.append(&metrics.cell);
+        let low = hbox(0, "low");
+        low.append(&cell);
+        low.append(&thresholds.cell);
+        let page = vbox("page");
         page.append(&notice);
-        page.append(&grid);
+        page.append(&top);
+        page.append(&low);
         let scroll = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::External)
             .child(&page)
             .build();
         window.set_child(Some(&scroll));
         shortcuts(&window, &sender);
+        watch_width(&window, &sender);
+        if let Some(display) = gdk::Display::default() {
+            let sender = sender.clone();
+            display
+                .monitors()
+                .connect_items_changed(move |_, _, _, _| sender.input(Msg::Monitors));
+        }
 
-        let fonts = font_families(&window);
         let mut model = Settings {
             config,
             path,
             broken,
             history: edit::History::default(),
-            selected: None,
-            gpus,
-            fonts,
-            canvas,
+            status: None,
+            live: false,
+            quiet,
+            stage,
+            metrics,
+            appearance,
+            thresholds,
             window: window.clone(),
             presets,
             undo,
+            pick,
+            child: None,
             notice,
-            inspector,
-            placement,
-            appearance,
-            add,
+            halves: [top, low],
         };
-        model.rebuild(&sender);
-        model.canvas.tick(&model.config, model.selected);
-        model.canvas.grab_focus();
+        model.arrange(width < NARROW);
+        model.tick();
+        model.sync();
 
         let ticker = sender.clone();
         glib::timeout_add_local(Duration::from_millis(500), move || {
@@ -232,59 +248,32 @@ impl SimpleComponent for Settings {
 
     fn update(&mut self, msg: Msg, sender: Sender) {
         let before = self.config.clone();
-        let selected = self.selected;
-        // Whether the controls must be remade to show the new state.
-        let mut rebuild = false;
         let mut key = "";
         match msg {
             Msg::Tick => {
-                self.canvas.tick(&self.config, self.selected);
+                self.tick();
                 return;
             }
             Msg::Edit(name, change) => {
                 key = name;
                 change(&mut self.config);
             }
-            Msg::Preset(preset) => {
-                self.config.preset = preset;
-                self.selected = None;
-                rebuild = true;
-            }
-            Msg::Select(row) => self.selected = row,
+            Msg::Preset(preset) => self.config.preset = preset,
+            Msg::Switch(item, on) => edit::switch(&mut self.config, item, on),
             Msg::Move { from, to, drag } => {
                 key = if drag { "drag" } else { "" };
-                self.selected = Some(edit::rows(&mut self.config, |r| {
-                    edit::move_row(r, from, to)
-                }));
-                rebuild = true;
+                edit::move_item(&mut self.config, from, to);
             }
             Msg::DragEnd => self.history.seal(),
-            Msg::Add(metric) => {
-                self.selected = Some(edit::rows(&mut self.config, |r| edit::add(r, metric)));
-                rebuild = true;
-            }
-            Msg::Show(metric, on) => {
-                if let Some(row) = self.selected {
-                    self.selected = edit::rows(&mut self.config, |r| edit::set(r, row, metric, on));
-                    rebuild = true;
-                }
-            }
-            Msg::RemoveRow => {
-                if let Some(row) = self.selected.take() {
-                    edit::rows(&mut self.config, |r| {
-                        if row < r.len() {
-                            r.remove(row);
-                        }
-                    });
-                    rebuild = true;
-                }
-            }
             Msg::Place(monitor, anchor) => {
                 self.config.placement.monitor = monitor;
                 if let Some(anchor) = anchor {
                     self.config.placement.anchor = anchor;
                 }
-                rebuild = true;
+            }
+            Msg::Anchor(anchor) => self.config.placement.anchor = anchor,
+            Msg::Step(from, direction) => {
+                self.config.placement.anchor = self.stage.step(from, direction);
             }
             Msg::Backdrop(backdrop) => {
                 // Choosing the picture backdrop again picks another picture.
@@ -301,16 +290,18 @@ impl SimpleComponent for Settings {
                 self.config.preview.image = Some(path);
                 self.config.preview.backdrop = Backdrop::Image;
             }
+            Msg::Monitors => self.stage.find_monitors(&sender),
+            Msg::Narrow(narrow) => self.arrange(narrow),
+            Msg::Pick => {
+                self.pick_or_stop();
+                return;
+            }
             Msg::Undo => {
                 if let Some(previous) = self.history.undo() {
                     self.config = previous;
-                    let rows = self.config.active_rows().len();
-                    self.selected = self.selected.filter(|&i| i < rows);
                     self.save();
-                    rebuild = true;
                 }
-                self.undo.set_sensitive(!self.history.is_empty());
-                self.after(rebuild, &sender);
+                self.sync();
                 return;
             }
         }
@@ -318,20 +309,98 @@ impl SimpleComponent for Settings {
             self.history.record(before, key, Instant::now());
             self.save();
         }
-        rebuild |= selected != self.selected;
-        self.after(rebuild, &sender);
+        self.sync();
     }
 }
 
 impl Settings {
-    fn after(&mut self, rebuild: bool, sender: &Sender) {
-        self.undo.set_sensitive(!self.history.is_empty());
-        if rebuild {
-            self.rebuild(sender);
-        } else {
-            self.sync_presets();
+    /// Bring every control and the preview up to date with the config.
+    fn sync(&mut self) {
+        self.quiet.set(true);
+        for (preset, button) in &self.presets {
+            button.set_active(*preset == self.config.preset);
         }
-        self.canvas.draw(&self.config, self.selected);
+        self.undo.set_sensitive(!self.history.is_empty());
+        self.metrics.sync(&self.config);
+        self.appearance.sync(&self.config);
+        self.thresholds.sync(&self.config);
+        self.quiet.set(false);
+        self.redraw();
+    }
+
+    fn redraw(&mut self) {
+        self.stage.draw(&self.config, self.live);
+        self.metrics.values(&self.stage.data, &self.config);
+        self.thresholds
+            .show_fps(self.stage.data.reading.map(|r| r.fps));
+    }
+
+    /// Read the sensors and ask a running measurement.
+    fn tick(&mut self) {
+        // Reaped here. A cancelled picker exits successfully and changes nothing.
+        if let Some(Ok(Some(status))) = self.child.as_mut().map(std::process::Child::try_wait) {
+            self.child = None;
+            if !status.success() {
+                self.say("Measuring could not start. Run `kmit` in a terminal to see why.");
+            }
+        }
+        self.stage.data.sensors = self.stage.sensors.sample(self.config.gpu);
+        self.status = ipc::status();
+        // Sample values stay when nothing is measured.
+        self.live = self
+            .status
+            .as_deref()
+            .is_some_and(|s| stage::measured(&mut self.stage.data, s));
+        let picking = self.status.as_deref() == Some(ipc::PICKING);
+        let measuring = self.status.is_some() && !picking;
+        self.pick
+            .set_label(if measuring { "Stop" } else { "Pick window" });
+        self.pick.set_sensitive(!picking);
+        self.redraw();
+    }
+
+    /// The same processes as `kmit` and `kmit stop`.
+    fn pick_or_stop(&mut self) {
+        if self.status.as_deref().is_some_and(|s| s != ipc::PICKING) {
+            if let Err(e) = ipc::stop() {
+                self.say(&format!("Cannot stop: {e:#}"));
+            }
+            self.tick();
+            return;
+        }
+        let child = std::env::current_exe().and_then(|exe| {
+            std::process::Command::new(exe)
+                .arg("run")
+                .arg("--config")
+                .arg(&self.path)
+                .spawn()
+        });
+        match child {
+            Ok(child) => {
+                self.notice.set_visible(false);
+                self.pick.set_sensitive(false);
+                self.child = Some(child);
+            }
+            Err(e) => self.say(&format!("Cannot start measuring: {e}")),
+        }
+    }
+
+    fn arrange(&mut self, narrow: bool) {
+        let orientation = if narrow {
+            gtk::Orientation::Vertical
+        } else {
+            gtk::Orientation::Horizontal
+        };
+        for half in &self.halves {
+            half.set_orientation(orientation);
+        }
+        if narrow {
+            self.window.add_css_class("narrow");
+        } else {
+            self.window.remove_css_class("narrow");
+        }
+        self.stage.set_narrow(narrow);
+        self.redraw();
     }
 
     fn save(&mut self) {
@@ -372,208 +441,186 @@ impl Settings {
             }
         });
     }
+}
 
-    fn sync_presets(&self) {
-        for (preset, button) in &self.presets {
-            button.set_active(*preset == self.config.preset);
+impl Appearance {
+    fn sync(&mut self, config: &Config) {
+        for slider in &self.sliders {
+            let value = (slider.read)(config);
+            let (min, max) = slider.range;
+            slider.scale.set_range(min.min(value), max.max(value));
+            slider.scale.set_value(value);
+            slider
+                .readout
+                .set_label(&format!("{value:.0} {}", slider.unit));
         }
-    }
-
-    /// Remake the controls and give the keyboard back to the same one.
-    fn rebuild(&mut self, sender: &Sender) {
-        let mut focus = gtk::prelude::RootExt::focus(&self.window);
-        while let Some(widget) = focus.clone() {
-            if widget.widget_name().starts_with("k-") {
-                break;
-            }
-            focus = widget.parent();
-        }
-        let focused = focus.map(|w| w.widget_name());
-        self.sync_presets();
-        inspector::fill(
-            &self.inspector,
-            &self.config,
-            self.selected,
-            &self.gpus,
-            sender,
-        );
-        placement::fill(&self.placement, &self.config, sender);
-        self.fill_appearance(sender);
-        self.fill_add(sender);
-        if let Some(name) = focused {
-            match find(self.window.upcast_ref(), &name) {
-                Some(widget) => {
-                    widget.grab_focus();
-                }
-                None => self.canvas.grab_focus(),
+        let style = &config.style;
+        if !self.fonts.contains(&style.font) {
+            self.fonts.push(style.font.clone());
+            if let Some(list) = self.font.model().and_downcast::<gtk::StringList>() {
+                list.append(&style.font);
             }
         }
-    }
-
-    fn fill_appearance(&self, sender: &Sender) {
-        let tile = &self.appearance;
-        clear(tile, "Appearance");
-        let style = &self.config.style;
-
-        let mut fonts: Vec<&str> = self.fonts.iter().map(String::as_str).collect();
-        if !fonts.contains(&style.font.as_str()) {
-            fonts.push(&style.font);
-        }
-        let list = gtk::DropDown::from_strings(&fonts);
-        list.set_enable_search(true);
-        list.set_expression(Some(gtk::PropertyExpression::new(
-            gtk::StringObject::static_type(),
-            gtk::Expression::NONE,
-            "string",
-        )));
-        let current = fonts.iter().position(|f| *f == style.font).unwrap_or(0);
-        list.set_selected(current as u32);
-        named(&list, "font", "Font");
-        {
-            let sender = sender.clone();
-            list.connect_selected_notify(move |d| {
-                let Some(item) = d.selected_item().and_downcast::<gtk::StringObject>() else {
-                    return;
-                };
-                let font = item.string().to_string();
-                sender.input(Msg::edit("font", move |c| c.style.font.clone_from(&font)));
-            });
-        }
-        tile.append(&row("Font", &list));
-        slider(
-            tile,
-            "size",
-            "Size",
-            (10.0, 32.0, 1.0),
-            style.size.into(),
-            |v| format!("{v:.0}"),
-            |c, v| c.style.size = v as f32,
-            sender,
-        );
-        slider(
-            tile,
-            "opacity",
-            "Opacity",
-            (20.0, 100.0, 1.0),
-            (style.opacity * 100.0).into(),
-            |v| format!("{v:.0} %"),
-            |c, v| c.style.opacity = v as f32 / 100.0,
-            sender,
-        );
-        slider(
-            tile,
-            "radius",
-            "Corners",
-            (0.0, 16.0, 1.0),
-            style.radius.into(),
-            |v| format!("{v:.0} px"),
-            |c, v| c.style.radius = v as f32,
-            sender,
-        );
-        let colors = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        colors.append(&color(
-            "text",
-            "Text colour",
-            &style.text,
-            |c, v| c.style.text = v,
-            sender,
-        ));
-        colors.append(&color(
-            "background",
-            "Background colour",
-            &style.background,
-            |c, v| c.style.background = v,
-            sender,
-        ));
-        tile.append(&row("Text and background", &colors));
-    }
-
-    /// Metrics that are not shown, and the refresh interval.
-    fn fill_add(&self, sender: &Sender) {
-        let tile = &self.add;
-        clear(tile, "Add");
-        let used = self.config.active_rows().concat();
-        use Metric::*;
-        // Left-aligned lines under the heading, broken by the width of the
-        // labels so that the narrowest tile holds them.
-        let chips = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        let mut line = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        let mut width = 0;
-        for (metric, short) in [
-            (Fps, "FPS"),
-            (Frametime, "Frametime"),
-            (Graph, "Graph"),
-            (AvgFps, "Average"),
-            (Low1, "1% low ≈"),
-            (GpuUsage, "GPU load"),
-            (GpuTemp, "GPU temp"),
-            (GpuPower, "GPU power"),
-            (Vram, "VRAM"),
-            (CpuUsage, "CPU load"),
-            (CpuTemp, "CPU temp"),
-            (Ram, "RAM"),
-        ] {
-            if used.contains(&metric) {
-                continue;
-            }
-            let button = gtk::Button::with_label(short);
-            button.add_css_class("chip");
-            button.set_tooltip_text(Some(metric_name(metric)));
-            named(
-                &button,
-                &format!("add-{metric:?}"),
-                &format!("Add {}", metric_name(metric)),
-            );
-            let sender = sender.clone();
-            button.connect_clicked(move |_| sender.input(Msg::Add(metric)));
-            let estimate = 24 + 7 * short.chars().count();
-            if width + estimate > CHIP_LINE && width > 0 {
-                chips.append(&line);
-                line = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-                width = 0;
-            }
-            width += estimate + 4;
-            line.append(&button);
-        }
-        if width > 0 {
-            chips.append(&line);
-            tile.append(&chips);
-        } else {
-            tile.append(&label("Everything is shown.", "secondary"));
-        }
-        if !used.contains(&Low1) {
-            tile.append(&label("1% low includes compositor jitter.", "secondary"));
-        }
-        slider(
-            tile,
-            "interval",
-            "Interval",
-            (100.0, 2000.0, 50.0),
-            self.config.interval_ms as f64,
-            |v| format!("{v:.0} ms"),
-            |c, v| c.interval_ms = v as u64,
-            sender,
-        );
+        let current = self.fonts.iter().position(|f| *f == style.font);
+        self.font.set_selected(current.unwrap_or(0) as u32);
+        self.text.set(&style.text);
+        self.background.set(&style.background);
     }
 }
 
-fn find(widget: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
-    if widget.widget_name() == name {
-        return Some(widget.clone());
+fn appearance(
+    window: &gtk::Window,
+    config: &Config,
+    quiet: &Quiet,
+    sender: &Sender,
+) -> (gtk::Box, Appearance) {
+    let cell = vbox("cell");
+    cell.set_hexpand(true);
+    cell.append(&label("Appearance", "heading"));
+
+    type Number = (
+        &'static str,
+        &'static str,
+        (f64, f64),
+        &'static str,
+        fn(&Config) -> f64,
+        fn(&mut Config, f64),
+    );
+    let numbers: [Number; 4] = [
+        (
+            "size",
+            "Size",
+            (10.0, 24.0),
+            "px",
+            |c| c.style.size.into(),
+            |c, v| c.style.size = v as f32,
+        ),
+        (
+            "opacity",
+            "Opacity",
+            (20.0, 100.0),
+            "%",
+            |c| (f64::from(c.style.opacity) * 100.0).round(),
+            |c, v| c.style.opacity = v as f32 / 100.0,
+        ),
+        (
+            "radius",
+            "Corners",
+            (0.0, 16.0),
+            "px",
+            |c| c.style.radius.into(),
+            |c, v| c.style.radius = v as f32,
+        ),
+        (
+            "margin",
+            "Margin",
+            (0.0, 48.0),
+            "px",
+            |c| c.placement.margin.into(),
+            |c, v| c.placement.margin = v as i32,
+        ),
+    ];
+    let sliders = numbers
+        .into_iter()
+        .map(|(key, name, range, unit, read, write)| {
+            let line = hbox(14, "field");
+            let title = label(name, "fieldname");
+            line.append(&title);
+            let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, range.0, range.1, 1.0);
+            scale.set_hexpand(true);
+            scale.set_round_digits(0);
+            spoken(&scale, name);
+            line.append(&scale);
+            let readout = label("", "readout");
+            readout.add_css_class("mono");
+            readout.set_xalign(1.0);
+            line.append(&readout);
+            {
+                let (sender, quiet, readout) = (sender.clone(), quiet.clone(), readout.clone());
+                scale.connect_value_changed(move |s| {
+                    if quiet.get() {
+                        return;
+                    }
+                    let value = s.value().round();
+                    readout.set_label(&format!("{value:.0} {unit}"));
+                    sender.input(Msg::edit(key, move |c| write(c, value)));
+                });
+            }
+            cell.append(&line);
+            Slider {
+                scale,
+                readout,
+                range,
+                unit,
+                read,
+            }
+        })
+        .collect();
+
+    let line = hbox(14, "field");
+    line.append(&label("Font", "fieldname"));
+    let mut fonts = font_families(window);
+    if !fonts.contains(&config.style.font) {
+        fonts.push(config.style.font.clone());
     }
-    let mut child = widget.first_child();
-    while let Some(c) = child {
-        if let Some(found) = find(&c, name) {
-            return Some(found);
-        }
-        child = c.next_sibling();
+    let names: Vec<&str> = fonts.iter().map(String::as_str).collect();
+    let font = dropdown(&names, "Font");
+    font.set_enable_search(true);
+    font.set_expression(Some(gtk::PropertyExpression::new(
+        gtk::StringObject::static_type(),
+        gtk::Expression::NONE,
+        "string",
+    )));
+    font.add_css_class("mono");
+    {
+        let (sender, quiet) = (sender.clone(), quiet.clone());
+        font.connect_selected_notify(move |d| {
+            let Some(item) = d.selected_item().and_downcast::<gtk::StringObject>() else {
+                return;
+            };
+            if !quiet.get() {
+                let font = item.string().to_string();
+                sender.input(Msg::edit("font", move |c| c.style.font.clone_from(&font)));
+            }
+        });
     }
-    None
+    line.append(&font);
+    line.append(&spacer());
+    let text = Swatch::new(
+        "text",
+        "Text colour",
+        |c, v| c.style.text = v,
+        quiet,
+        sender,
+    );
+    let background = Swatch::new(
+        "background",
+        "Background colour",
+        |c, v| c.style.background = v,
+        quiet,
+        sender,
+    );
+    let colors = hbox(8, "");
+    colors.append(&label("Text", ""));
+    colors.append(&text.button);
+    colors.append(&label("Background", ""));
+    colors.append(&background.button);
+    line.append(&colors);
+    cell.append(&line);
+
+    let appearance = Appearance {
+        sliders,
+        fonts,
+        font,
+        text,
+        background,
+    };
+    (cell, appearance)
 }
 
 /// The bundled fonts first, then the installed families.
 fn font_families(window: &gtk::Window) -> Vec<String> {
-    let bundled = [DEFAULT_FONT, "Inter"];
+    let bundled = [DEFAULT_FONT, "Geist", "IBM Plex Sans Condensed", "Inter"];
     let mut installed: Vec<String> = window
         .pango_context()
         .list_families()
@@ -606,17 +653,17 @@ fn shortcuts(window: &gtk::Window, sender: &Sender) {
 }
 
 type Header = (
-    gtk::HeaderBar,
+    gtk::WindowHandle,
     [(Preset, gtk::ToggleButton); 4],
+    gtk::Button,
     gtk::Button,
 );
 
 fn header(sender: &Sender) -> Header {
-    let bar = gtk::HeaderBar::new();
-    bar.set_show_title_buttons(false);
-    bar.pack_start(&label("Kmit", "app-name"));
+    let bar = hbox(16, "header");
+    bar.append(&label("Kmit", "app-name"));
 
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    let control = segmented("Preset");
     let presets = Preset::ALL.map(|preset| {
         let name = match preset {
             Preset::Minimal => "Minimal",
@@ -624,77 +671,58 @@ fn header(sender: &Sender) -> Header {
             Preset::Full => "Full",
             Preset::Custom => "Custom",
         };
-        let button = gtk::ToggleButton::with_label(name);
-        named(&button, name, &format!("{name} preset"));
+        let button = segment(&control, name, &format!("{name} preset"));
         let sender = sender.clone();
         button.connect_clicked(move |_| sender.input(Msg::Preset(preset)));
-        row.append(&button);
         (preset, button)
     });
-    bar.set_title_widget(Some(&row));
+    bar.append(&control);
+    bar.append(&spacer());
 
-    let close = gtk::Button::with_label("✕");
-    close.add_css_class("flat");
+    let button = |content: &str, name: &str, class: &str| {
+        let button = gtk::Button::with_label(content);
+        button.add_css_class(class);
+        button.set_valign(gtk::Align::Center);
+        spoken(&button, name);
+        button
+    };
+    let undo = button("↶", "Undo", "icon");
+    undo.set_tooltip_text(Some("Undo (Ctrl+Z)"));
+    {
+        let sender = sender.clone();
+        undo.connect_clicked(move |_| sender.input(Msg::Undo));
+    }
+    bar.append(&undo);
+    // Its name is its label, which changes.
+    let pick = gtk::Button::with_label("Pick window");
+    pick.add_css_class("primary");
+    pick.set_valign(gtk::Align::Center);
+    {
+        let sender = sender.clone();
+        pick.connect_clicked(move |_| sender.input(Msg::Pick));
+    }
+    bar.append(&pick);
+    let close = button("✕", "Close", "icon");
     close.set_tooltip_text(Some("Close"));
-    named(&close, "close", "Close");
     close.connect_clicked(|b| {
         if let Some(window) = b.root().and_downcast::<gtk::Window>() {
             window.close();
         }
     });
-    let undo = gtk::Button::with_label("↶");
-    undo.add_css_class("flat");
-    undo.set_tooltip_text(Some("Undo (Ctrl+Z)"));
-    named(&undo, "undo", "Undo");
-    undo.set_sensitive(false);
-    {
-        let sender = sender.clone();
-        undo.connect_clicked(move |_| sender.input(Msg::Undo));
-    }
-    bar.pack_end(&close);
-    bar.pack_end(&undo);
-    (bar, presets, undo)
+    bar.append(&close);
+
+    let handle = gtk::WindowHandle::new();
+    handle.set_child(Some(&bar));
+    (handle, presets, undo, pick)
 }
 
-/// Two rows of tiles when there is room, one column when there is not.
-fn responsive(window: &gtk::Window, grid: &gtk::Grid, tiles: [gtk::Box; 5]) {
+fn watch_width(window: &gtk::Window, sender: &Sender) {
     let narrow = std::cell::Cell::new(None);
-    let grid = grid.clone();
-    let arrange = move |width: i32| {
-        if narrow.replace(Some(width < NARROW)) == Some(width < NARROW) {
-            return;
-        }
-        for tile in &tiles {
-            if tile.parent().is_some() {
-                grid.remove(tile);
-            }
-        }
-        if width < NARROW {
-            grid.set_column_homogeneous(false);
-            for (i, tile) in tiles.iter().enumerate() {
-                tile.set_hexpand(true);
-                grid.attach(tile, 0, i as i32, 1, 1);
-            }
-        } else {
-            // Six columns: the preview takes four beside the selection and
-            // the metrics to add; position and appearance share the bottom.
-            grid.set_column_homogeneous(true);
-            let cells = [
-                (0, 0, 4, 2),
-                (4, 0, 2, 1),
-                (0, 2, 3, 1),
-                (3, 2, 3, 1),
-                (4, 1, 2, 1),
-            ];
-            for (tile, (column, row, width, height)) in tiles.iter().zip(cells) {
-                grid.attach(tile, column, row, width, height);
-            }
-        }
-    };
-    arrange(window.default_width());
+    let sender = sender.clone();
     window.add_tick_callback(move |window, _| {
-        if window.width() > 0 {
-            arrange(window.width());
+        let width = window.width();
+        if width > 0 && narrow.replace(Some(width < NARROW)) != Some(width < NARROW) {
+            sender.input(Msg::Narrow(width < NARROW));
         }
         glib::ControlFlow::Continue
     });
@@ -704,13 +732,15 @@ fn load_look(window: &gtk::Window) {
     window.add_css_class("kmit");
     // Pango can only load a font from a file.
     let dir = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
-    let font = dir.join("kmit-Inter.ttf");
-    if std::fs::write(&font, INTER).is_ok()
-        && let Some(map) = window.pango_context().font_map()
-    {
-        use pango::prelude::FontMapExt as _;
-        if let Err(e) = map.add_font_file(&font) {
-            eprintln!("kmit: cannot load Inter: {e}");
+    for (name, bytes) in FONTS {
+        let file = dir.join(format!("kmit-{name}.ttf"));
+        if std::fs::write(&file, bytes).is_ok()
+            && let Some(map) = window.pango_context().font_map()
+        {
+            use pango::prelude::FontMapExt as _;
+            if let Err(e) = map.add_font_file(&file) {
+                eprintln!("kmit: cannot load {name}: {e}");
+            }
         }
     }
     if let Some(settings) = gtk::Settings::default() {

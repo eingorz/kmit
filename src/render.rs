@@ -4,15 +4,17 @@ use cosmic_text::{
     Attrs, Buffer, Family, FeatureTag, FontFeatures, FontSystem, Metrics, Shaping, SwashCache,
     Weight, fontdb,
 };
-use tiny_skia::{
-    Color, FillRule, Paint, PathBuilder, Pixmap, PremultipliedColorU8, Stroke, Transform,
-};
+use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, PremultipliedColorU8, Transform};
 
 use crate::config::{Config, Graph, Metric, Style};
 use crate::sensors::Sample;
 use crate::stats::Reading;
 
-const FONTS: [&[u8]; 3] = [
+/// Geist and Geist Mono; the other two for configs made with 0.1.0, which
+/// offered them.
+const FONTS: [&[u8]; 5] = [
+    include_bytes!("../assets/fonts/Geist.ttf"),
+    include_bytes!("../assets/fonts/GeistMono.ttf"),
     include_bytes!("../assets/fonts/Inter.ttf"),
     include_bytes!("../assets/fonts/IBMPlexSansCondensed-Regular.ttf"),
     include_bytes!("../assets/fonts/IBMPlexSansCondensed-Medium.ttf"),
@@ -30,29 +32,46 @@ pub struct Data {
 
 pub struct Rendered {
     pub pixmap: Pixmap,
-    /// Vertical extent (top, height) of each configured row; `None` if hidden.
+    /// Vertical extent (top, height) of each line; `None` if hidden.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub rows: Vec<Option<(f32, f32)>>,
 }
 
+#[derive(Clone)]
 struct Span {
     text: String,
-    /// Widest expected text, so the layout does not jump as numbers change.
-    template: &'static str,
     size: f32,
     medium: bool,
+    /// In em.
+    spacing: f32,
     color: Color,
 }
 
-/// Spans that stay together, e.g. `GPU 87%`.
-struct Cell(Vec<Span>);
+/// A number with its unit or name.
+struct Cell {
+    /// Set to the right of the space reserved for the widest expected text, so
+    /// that nothing moves as numbers change.
+    value: Span,
+    template: &'static str,
+    unit: Option<Span>,
+    /// Between the value and its unit.
+    gap: f32,
+}
 
 enum Line {
-    /// Spread from edge to edge: the FPS row.
-    Headline(Vec<Cell>),
-    /// Aligned in columns shared with the other such rows.
-    Columns(Vec<Cell>),
+    /// FPS and frametime, spread from edge to edge.
+    Head(Vec<Cell>),
+    /// A name and values in columns shared with the other such lines.
+    Values {
+        label: Span,
+        cells: Vec<Cell>,
+    },
     Graph,
 }
+
+/// Width of the name column and of the value columns, in em.
+const LABEL_COLUMN: f32 = 3.0;
+const COLUMNS: [f32; 3] = [4.0, 3.4, 4.0];
 
 pub struct Renderer {
     fonts: FontSystem,
@@ -80,24 +99,26 @@ impl Renderer {
         let style = &config.style;
         self.use_family(&style.font);
         let size = style.size.clamp(8.0, 64.0) * scale;
-        let rows = config.active_rows();
-        let bare = rows.concat() == [Metric::Fps];
+        let rows = config.lines();
+        let shown = rows.iter().map(Vec::len).sum::<usize>();
         let lines: Vec<Option<Line>> = rows
             .iter()
-            .map(|row| line(row, data, style, size, bare))
+            .map(|row| line(row, data, style, size, shown == 1))
             .collect();
 
-        let pad_x = (size * 0.75).round();
-        let pad_y = (size * 0.45).round();
-        let gap = (size * 0.2).round();
-        let cell_gap = size;
+        let pad_x = (size * 0.875).round();
+        let pad_y = (size * 0.75).round();
         let graph_height = (size * config.graph.height.clamp(1.0, 6.0)).round();
 
+        let mut label_column = 0.0f32;
         let mut columns: Vec<f32> = Vec::new();
         for line in lines.iter().flatten() {
-            if let Line::Columns(cells) = line {
+            if let Line::Values { label, cells } = line {
+                let w = self.text_width(label);
+                label_column = label_column.max((LABEL_COLUMN * size).max(w + 0.6 * size));
                 for (i, cell) in cells.iter().enumerate() {
-                    let w = self.cell_width(cell, true);
+                    let w = self.value_width(cell) + 0.6 * size;
+                    let w = w.max(COLUMNS.get(i).copied().unwrap_or(4.0) * size);
                     match columns.get_mut(i) {
                         Some(column) => *column = column.max(w),
                         None => columns.push(w),
@@ -109,37 +130,47 @@ impl Renderer {
         let mut width: f32 = 0.0;
         let mut height: f32 = 0.0;
         let mut extents = Vec::new();
+        let mut above: Option<&Line> = None;
         for line in &lines {
+            let Some(line) = line else {
+                extents.push(None);
+                continue;
+            };
             let h = match line {
-                None => {
-                    extents.push(None);
-                    continue;
-                }
-                Some(Line::Graph) => {
+                Line::Graph => {
+                    // Alone it is as wide as a full set of columns.
                     width = width.max(size * 11.0);
                     graph_height
                 }
-                Some(Line::Headline(cells)) => {
-                    let w: f32 = cells.iter().map(|c| self.cell_width(c, true)).sum();
-                    width = width.max(w + cell_gap * (cells.len() as f32 - 1.0));
-                    line_height(cells)
+                Line::Head(cells) => {
+                    let w: f32 = cells.iter().map(|c| self.cell_width(c)).sum();
+                    width = width.max(w + 2.0 * size * (cells.len() as f32 - 1.0));
+                    if cells.iter().any(|c| c.value.medium) {
+                        (size * 2.1).round()
+                    } else {
+                        (size * 1.35).round()
+                    }
                 }
-                Some(Line::Columns(cells)) => {
-                    let used = &columns[..cells.len()];
-                    let w: f32 = used.iter().sum();
-                    width = width.max(w + cell_gap * (cells.len() as f32 - 1.0));
-                    line_height(cells)
+                Line::Values { cells, .. } => {
+                    let w: f32 = columns[..cells.len()].iter().sum();
+                    width = width.max(label_column + w);
+                    (size * 1.35).round()
                 }
             };
-            if height > 0.0 {
-                height += gap;
-            }
+            let gap = match (above, line) {
+                (None, _) => 0.0,
+                (_, Line::Graph) => size * 0.6,
+                (Some(Line::Graph | Line::Head(_)), _) => size * 0.5,
+                _ => 0.0,
+            };
+            height += gap.round();
             extents.push(Some((pad_y + height, h)));
             height += h;
+            above = Some(line);
         }
 
         let empty = height == 0.0;
-        let w = (width + pad_x * 2.0).ceil().max(1.0) as u32;
+        let w = (width + pad_x * 2.0).max(3.0 * size).ceil().max(1.0) as u32;
         let h = if empty {
             1
         } else {
@@ -153,41 +184,42 @@ impl Renderer {
             };
         }
         background(&mut pixmap, style, style.radius * scale);
+        let width = w as f32 - pad_x * 2.0;
 
         for (line, extent) in lines.iter().zip(&extents) {
-            let (Some(line), Some((top, line_height))) = (line, extent) else {
+            let (Some(line), Some((top, height))) = (line, *extent) else {
                 continue;
             };
             match line {
-                Line::Graph => {
-                    let color = parse_color(&style.text);
-                    graph(
-                        &mut pixmap,
-                        &data.intervals_ms,
-                        color,
-                        &config.graph,
-                        (pad_x, *top, width, *line_height),
-                        scale,
-                    );
-                }
-                Line::Headline(cells) => {
-                    let widths: Vec<f32> =
-                        cells.iter().map(|c| self.cell_width(c, false)).collect();
-                    let spare = width - widths.iter().sum::<f32>();
-                    let between = spare / (cells.len().max(2) - 1) as f32;
-                    let baseline = top + line_height * 0.8;
-                    let mut x = pad_x;
-                    for (cell, cell_width) in cells.iter().zip(widths) {
-                        self.cell(&mut pixmap, cell, x, baseline);
-                        x += cell_width + between;
+                Line::Graph => graph(
+                    &mut pixmap,
+                    &data.intervals_ms,
+                    style,
+                    &config.graph,
+                    (pad_x, top, width, height),
+                    size,
+                ),
+                Line::Head(cells) => {
+                    let largest = cells.iter().map(|c| c.value.size).fold(0.0, f32::max);
+                    let baseline = (top + height / 2.0 + largest * 0.355).round();
+                    for (i, cell) in cells.iter().enumerate() {
+                        // The last of several ends at the right edge.
+                        let x = if i > 0 && i + 1 == cells.len() {
+                            pad_x + width - self.cell_width(cell)
+                        } else {
+                            pad_x
+                        };
+                        let right = x + self.value_width(cell);
+                        self.cell(&mut pixmap, cell, right, baseline);
                     }
                 }
-                Line::Columns(cells) => {
-                    let baseline = top + line_height * 0.8;
-                    let mut x = pad_x;
+                Line::Values { label, cells } => {
+                    let baseline = (top + height / 2.0 + size * 0.355).round();
+                    self.text(&mut pixmap, label, pad_x, baseline);
+                    let mut right = pad_x + label_column;
                     for (cell, column) in cells.iter().zip(&columns) {
-                        self.cell(&mut pixmap, cell, x, baseline);
-                        x += column + cell_gap;
+                        right += column;
+                        self.cell(&mut pixmap, cell, right, baseline);
                     }
                 }
             }
@@ -218,16 +250,19 @@ impl Renderer {
         family.clone_into(&mut self.family);
     }
 
-    fn cell(&mut self, pixmap: &mut Pixmap, cell: &Cell, x: f32, baseline: f32) {
-        let mut at = x;
-        for span in &cell.0 {
-            at += self.text(pixmap, span, at.round(), baseline);
+    /// Draw a cell whose value ends at `right`.
+    fn cell(&mut self, pixmap: &mut Pixmap, cell: &Cell, right: f32, baseline: f32) {
+        let x = right - self.text_width(&cell.value);
+        self.text(pixmap, &cell.value, x.round(), baseline);
+        if let Some(unit) = &cell.unit {
+            self.text(pixmap, unit, (right + cell.gap).round(), baseline);
         }
     }
 
-    fn shape(&mut self, text: &str, size: f32, medium: bool) -> Buffer {
+    fn shape(&mut self, span: &Span, text: &str) -> Buffer {
+        let size = span.size;
         let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, size * 1.2));
-        let weight = if medium {
+        let weight = if span.medium {
             Weight::MEDIUM
         } else {
             Weight::NORMAL
@@ -237,6 +272,7 @@ impl Renderer {
         let attrs = Attrs::new()
             .family(Family::Name(&self.family))
             .weight(weight)
+            .letter_spacing(span.spacing)
             .font_features(features);
         buffer.set_size(None, None);
         buffer.set_text(text, &attrs, Shaping::Advanced, None);
@@ -244,33 +280,33 @@ impl Renderer {
         buffer
     }
 
-    fn text_width(&mut self, text: &str, size: f32, medium: bool) -> f32 {
-        self.shape(text, size, medium)
+    fn measure(&mut self, span: &Span, text: &str) -> f32 {
+        self.shape(span, text)
             .layout_runs()
             .map(|r| r.line_w)
             .fold(0.0, f32::max)
     }
 
-    fn cell_width(&mut self, cell: &Cell, stable: bool) -> f32 {
-        cell.0
-            .iter()
-            .map(|s| {
-                let actual = self.text_width(&s.text, s.size, s.medium);
-                if stable {
-                    actual.max(self.text_width(s.template, s.size, s.medium))
-                } else {
-                    actual
-                }
-            })
-            .sum()
+    fn text_width(&mut self, span: &Span) -> f32 {
+        self.measure(span, &span.text)
+    }
+
+    /// The space kept for the value.
+    fn value_width(&mut self, cell: &Cell) -> f32 {
+        let actual = self.text_width(&cell.value);
+        actual.max(self.measure(&cell.value, cell.template))
+    }
+
+    fn cell_width(&mut self, cell: &Cell) -> f32 {
+        let unit = cell.unit.as_ref().map_or(0.0, |u| self.text_width(u));
+        self.value_width(cell) + cell.gap + unit
     }
 
     /// Draw a span with its baseline at `baseline`; returns its advance.
-    fn text(&mut self, pixmap: &mut Pixmap, span: &Span, x: f32, baseline: f32) -> f32 {
-        let mut buffer = self.shape(&span.text, span.size, span.medium);
-        let Some((line_y, advance)) = buffer.layout_runs().next().map(|r| (r.line_y, r.line_w))
-        else {
-            return 0.0;
+    fn text(&mut self, pixmap: &mut Pixmap, span: &Span, x: f32, baseline: f32) {
+        let mut buffer = self.shape(span, &span.text);
+        let Some(line_y) = buffer.layout_runs().next().map(|r| r.line_y) else {
+            return;
         };
         let (ox, oy) = (x as i32, (baseline - line_y).round() as i32);
         let c = span.color.to_color_u8();
@@ -292,16 +328,7 @@ impl Renderer {
                 }
             },
         );
-        advance
     }
-}
-
-fn line_height(cells: &[Cell]) -> f32 {
-    cells
-        .iter()
-        .flat_map(|c| &c.0)
-        .map(|s| (s.size * 1.2).round())
-        .fold(0.0, f32::max)
 }
 
 /// Source-over of a straight-alpha glyph pixel onto a premultiplied one.
@@ -340,117 +367,88 @@ fn fps_color(style: &Style, fps: f64) -> Color {
     })
 }
 
-fn line(row: &[Metric], data: &Data, style: &Style, size: f32, bare: bool) -> Option<Line> {
-    if row.contains(&Metric::Graph) {
-        return Some(Line::Graph);
-    }
-    let cells: Vec<Cell> = row
-        .iter()
-        .enumerate()
-        .filter_map(|(i, &metric)| {
-            // "GPU" / "CPU" is written once, before the first of its values.
-            let first = |family: &[Metric]| !row[..i].iter().any(|m| family.contains(m));
-            cell(metric, data, style, size, bare, &first)
-        })
-        .collect();
-    let headline = row
-        .iter()
-        .any(|m| matches!(m, Metric::Fps | Metric::Frametime));
-    (!cells.is_empty()).then_some(if headline {
-        Line::Headline(cells)
-    } else {
-        Line::Columns(cells)
-    })
+/// `amount` of `a` mixed into `b`, both opaque.
+fn mix(a: Color, b: Color, amount: f32) -> Color {
+    let m = |a: f32, b: f32| a * amount + b * (1.0 - amount);
+    Color::from_rgba(
+        m(a.red(), b.red()),
+        m(a.green(), b.green()),
+        m(a.blue(), b.blue()),
+        1.0,
+    )
+    .unwrap_or(a)
 }
 
-fn cell(
-    metric: Metric,
-    data: &Data,
-    style: &Style,
-    size: f32,
-    bare: bool,
-    first: &dyn Fn(&[Metric]) -> bool,
-) -> Option<Cell> {
+/// `bare` is a number shown on its own, which then needs no unit.
+fn line(row: &[Metric], data: &Data, style: &Style, size: f32, bare: bool) -> Option<Line> {
     use Metric::*;
     let text = parse_color(&style.text);
-    let dim = Color::from_rgba(text.red(), text.green(), text.blue(), 0.6).unwrap_or(text);
-    let span = |text_: String, template, color| Span {
-        text: text_,
-        template,
+    let dim = mix(text, parse_color(&style.background), 0.62);
+    let span = |content: String, color| Span {
+        text: content,
         size,
         medium: false,
+        spacing: 0.0,
         color,
     };
-    let label = |name: &str| span(format!("{name} "), "", dim);
-    let value = |v: String, template| span(v, template, text);
-    let s = &data.sensors;
-
-    let spans = match metric {
-        Fps => {
-            let fps = data.reading.map(|r| r.fps);
-            let mut spans = vec![Span {
-                text: fps.map_or("–".into(), |f| format!("{f:.0}")),
-                template: "888",
-                size: (size * if bare { 2.0 } else { 1.6 }).round(),
-                medium: true,
-                color: fps.map_or(text, |f| fps_color(style, f)),
-            }];
-            if !bare {
-                spans.push(span(" FPS".into(), "", dim));
-            }
-            spans
-        }
-        Frametime => vec![
-            value(
-                data.reading
-                    .map_or("–".into(), |r| format!("{:.1}", r.frametime_ms)),
-                "88.8",
-            ),
-            span(" ms".into(), "", dim),
-        ],
-        Low1 => vec![
-            label("1% low ≈"),
-            value(
-                data.reading
-                    .map_or("–".into(), |r| format!("{:.0}", r.low_1pct_fps)),
-                "888",
-            ),
-        ],
-        AvgFps => vec![
-            label("avg"),
-            value(
-                data.average_fps.map_or("–".into(), |f| format!("{f:.0}")),
-                "888",
-            ),
-        ],
-        Graph => return None,
-        GpuUsage => vec![label("GPU"), value(format!("{:.0}%", s.gpu_usage?), "100%")],
-        GpuTemp | GpuPower | CpuTemp => {
-            let (v, family, name): (String, &[Metric], &str) = match metric {
-                GpuTemp => (
-                    format!("{:.0}°C", s.gpu_temp?),
-                    &[GpuUsage, GpuTemp, GpuPower],
-                    "GPU",
-                ),
-                GpuPower => (
-                    format!("{:.0} W", s.gpu_power?),
-                    &[GpuUsage, GpuTemp, GpuPower],
-                    "GPU",
-                ),
-                _ => (format!("{:.0}°C", s.cpu_temp?), &[CpuUsage, CpuTemp], "CPU"),
-            };
-            let mut spans = Vec::new();
-            if first(family) {
-                spans.push(label(name));
-            }
-            spans.push(value(v, if metric == GpuPower { "888 W" } else { "88°C" }));
-            spans
-        }
-        CpuUsage => vec![label("CPU"), value(format!("{:.0}%", s.cpu_usage?), "100%")],
-        Vram => vec![label("VRAM"), value(format!("{:.1}", s.vram_gib?), "88.8")],
-        Ram => vec![label("RAM"), value(format!("{:.1}", s.ram_gib?), "88.8")],
+    let cell = |value: String, template| Cell {
+        value: span(value, text),
+        template,
+        unit: None,
+        gap: 0.0,
     };
-    Some(Cell(spans))
+    let s = &data.sensors;
+    let fixed = |v: Option<f64>, digits: usize| v.map_or("–".into(), |v| format!("{v:.digits$}"));
+
+    let first = *row.first()?;
+    let cells: Vec<Cell> = row
+        .iter()
+        .filter_map(|&metric| match metric {
+            Fps => {
+                let fps = data.reading.map(|r| r.fps);
+                Some(Cell {
+                    value: Span {
+                        size: (size * 2.1).round(),
+                        medium: true,
+                        spacing: -0.05,
+                        color: fps.map_or(text, |f| fps_color(style, f)),
+                        ..span(fixed(fps, 0), text)
+                    },
+                    template: "888",
+                    unit: (!bare).then(|| span("FPS".into(), dim)),
+                    gap: (0.35 * size).round(),
+                })
+            }
+            Frametime => Some(Cell {
+                unit: Some(span(" ms".into(), dim)),
+                ..cell(fixed(data.reading.map(|r| r.frametime_ms), 1), "88.8")
+            }),
+            Low1 => Some(cell(fixed(data.reading.map(|r| r.low_1pct_fps), 0), "888")),
+            AvgFps => Some(cell(fixed(data.average_fps, 0), "888")),
+            Graph => None,
+            GpuUsage => Some(cell(format!("{:.0}%", s.gpu_usage?), "100%")),
+            GpuTemp => Some(cell(format!("{:.0}°", s.gpu_temp?), "188°")),
+            GpuPower => Some(cell(format!("{:.0} W", s.gpu_power?), "888 W")),
+            CpuUsage => Some(cell(format!("{:.0}%", s.cpu_usage?), "100%")),
+            CpuTemp => Some(cell(format!("{:.0}°", s.cpu_temp?), "188°")),
+            Vram => Some(cell(format!("{:.1} G", s.vram_gib?), "88.8 G")),
+            Ram => Some(cell(format!("{:.1} G", s.ram_gib?), "88.8 G")),
+        })
+        .collect();
+    let name = match first {
+        Graph => return Some(Line::Graph),
+        Fps | Frametime => return (!cells.is_empty()).then_some(Line::Head(cells)),
+        Low1 => "1% ≈",
+        AvgFps => "AVG",
+        GpuUsage | GpuTemp | GpuPower => "GPU",
+        CpuUsage | CpuTemp => "CPU",
+        Vram => "VRAM",
+        Ram => "RAM",
+    };
+    (!cells.is_empty()).then(|| Line::Values {
+        label: span(name.into(), dim),
+        cells,
+    })
 }
 
 fn background(pixmap: &mut Pixmap, style: &Style, radius: f32) {
@@ -485,65 +483,58 @@ fn background(pixmap: &mut Pixmap, style: &Style, radius: f32) {
     }
 }
 
-/// A sparkline with one point per column, the longest interval in it. Unless a
-/// scale is set, three times the median is full height, so a steady rate draws
-/// a low flat line.
+/// One bar per slice of the history, as high as the longest frame interval in
+/// it; bars well above the median stand out. Unless a scale is set, three
+/// times the median is full height, so a steady rate draws a low even row.
 fn graph(
     pixmap: &mut Pixmap,
     intervals: &[f32],
-    color: Color,
+    style: &Style,
     options: &Graph,
     (x, y, width, height): (f32, f32, f32, f32),
-    scale: f32,
+    size: f32,
 ) {
     if intervals.is_empty() {
         return;
     }
     let mut sorted = intervals.to_vec();
     sorted.sort_unstable_by(f32::total_cmp);
+    let median = sorted[sorted.len() / 2];
     let full = if options.max_ms > 0.0 {
         options.max_ms
     } else {
-        (sorted[sorted.len() / 2] * 3.0).max(1.0)
+        (median * 3.0).max(1.0)
     };
-    let step = (2.0 * scale).max(1.0);
+    let gap = (size / 7.5).round().max(1.0);
+    let count = ((width + gap) / (size / 3.0).round().max(gap + 1.0)) as usize;
     let total: f32 = intervals.iter().sum();
     let span_ms = (options.span_ns() / 1_000_000) as f32;
-    let mut columns = vec![0.0f32; (width / step) as usize];
+    let mut columns = vec![0.0f32; count.max(1)];
     // The newest interval ends at the right edge; a partial history is right-aligned.
     let mut at = span_ms - total.min(span_ms);
     for &interval in intervals {
-        let start = (at / span_ms * columns.len() as f32) as usize;
+        let index = |t: f32| (t / span_ms * columns.len() as f32) as usize;
+        let (start, end) = (index(at), index(at + interval));
         at += interval;
-        let end = (at / span_ms * columns.len() as f32) as usize;
         for column in columns.iter_mut().take(end + 1).skip(start) {
             *column = column.max(interval);
         }
     }
+    let text = parse_color(&style.text);
+    let usual = mix(text, parse_color(&style.background), 0.36);
+    let step = (width + gap) / columns.len() as f32;
     let mut paint = Paint::default();
-    paint.set_color(color);
-    paint.anti_alias = true;
-    let mut path = PathBuilder::new();
-    let mut drawing = false;
     for (i, &value) in columns.iter().enumerate() {
         if value <= 0.0 {
-            drawing = false;
             continue;
         }
-        let px = x + (i as f32 + 0.5) * step;
-        let py = y + height - (value / full).min(1.0) * (height - scale) - scale / 2.0;
-        if std::mem::replace(&mut drawing, true) {
-            path.line_to(px, py);
-        } else {
-            path.move_to(px, py);
+        let bar = ((value / full).min(1.0) * height).round().max(1.0);
+        let left = (x + i as f32 * step).round();
+        let right = (x + (i + 1) as f32 * step).round() - gap;
+        paint.set_color(if value > median * 1.5 { text } else { usual });
+        if let Some(rect) = tiny_skia::Rect::from_ltrb(left, y + height - bar, right, y + height) {
+            pixmap.fill_rect(rect, &paint, Transform::identity(), None);
         }
-    }
-    let stroke = Stroke {
-        width: (1.25 * scale).max(1.0),
-        ..Stroke::default()
-    };
-    if let Some(path) = path.finish() {
-        pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
     }
 }
 
@@ -551,6 +542,7 @@ fn graph(
 mod tests {
     use super::*;
     use crate::config::Preset;
+    use crate::sensors::Sample;
 
     fn data(fps: f64) -> Data {
         Data {
@@ -589,5 +581,32 @@ mod tests {
         assert_eq!(fps_color(&style, 59.9), parse_color(&style.text));
         assert_eq!(fps_color(&style, 45.0), parse_color(&style.warn_color));
         assert_eq!(fps_color(&style, 20.0), parse_color(&style.bad_color));
+    }
+
+    #[test]
+    fn numbers_do_not_move_the_full_overlay() {
+        let mut renderer = Renderer::new();
+        let mut config = Config {
+            preset: Preset::Full,
+            ..Config::default()
+        };
+        for font in ["Geist Mono", "Geist", "Inter", "IBM Plex Sans Condensed"] {
+            config.style.font = font.into();
+            let sample = |v: f32| Data {
+                sensors: Sample {
+                    gpu_usage: Some(v),
+                    gpu_temp: Some(v),
+                    gpu_power: Some(v),
+                    vram_gib: Some(v / 10.0),
+                    cpu_usage: Some(v),
+                    cpu_temp: Some(v),
+                    ram_gib: Some(v / 10.0),
+                },
+                ..data(f64::from(v))
+            };
+            let a = renderer.render(&config, &sample(7.0), 1.0).pixmap;
+            let b = renderer.render(&config, &sample(100.0), 1.0).pixmap;
+            assert_eq!((a.width(), a.height()), (b.width(), b.height()), "{font}");
+        }
     }
 }
