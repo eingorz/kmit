@@ -541,6 +541,7 @@ fn appearance(
             scale.set_hexpand(true);
             scale.set_round_digits(0);
             spoken(&scale, name);
+            let_the_page_scroll(&scale);
             line.append(&scale);
             let readout = label("", "readout");
             readout.add_css_class("mono");
@@ -627,6 +628,20 @@ fn appearance(
         background,
     };
     (cell, appearance)
+}
+
+/// A slider takes the mouse wheel by default, so scrolling the page across it
+/// would change the setting.
+fn let_the_page_scroll(scale: &gtk::Scale) {
+    let controllers = scale.observe_controllers();
+    let scrolls: Vec<gtk::EventController> = (0..controllers.n_items())
+        .filter_map(|i| controllers.item(i))
+        .filter_map(|c| c.downcast::<gtk::EventControllerScroll>().ok())
+        .map(|c| c.upcast())
+        .collect();
+    for controller in scrolls {
+        scale.remove_controller(&controller);
+    }
 }
 
 /// The bundled fonts first, then the installed families.
