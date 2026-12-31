@@ -1,5 +1,6 @@
 //! Showing the rendered overlay: always on top and transparent to clicks.
 
+mod layer_shell;
 mod x11;
 
 use anyhow::Result;
@@ -21,8 +22,12 @@ pub trait Overlay {
     }
 }
 
+/// Layer-shell where the compositor has it, XWayland otherwise (GNOME).
 pub fn create() -> Result<Box<dyn Overlay>> {
-    Ok(Box::new(x11::X11Overlay::new()?))
+    Ok(match layer_shell::LayerOverlay::new() {
+        Ok(layer) => Box::new(layer),
+        Err(_) => Box::new(x11::X11Overlay::new()?),
+    })
 }
 
 /// Top-left corner of a `size` box inside a monitor, both as (x, y) offsets.

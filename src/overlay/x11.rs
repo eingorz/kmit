@@ -196,7 +196,7 @@ impl Overlay for X11Overlay {
         for (out, p) in pixmap
             .data_mut()
             .as_chunks_mut::<4>().0.iter_mut()
-            .zip(reply.data.chunks_exact(4))
+            .zip(reply.data.as_chunks::<4>().0)
         {
             out.copy_from_slice(&[p[2], p[1], p[0], p[3]]);
         }
