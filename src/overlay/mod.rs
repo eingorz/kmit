@@ -14,6 +14,11 @@ pub trait Overlay {
         1.0
     }
     fn show(&mut self, pixmap: &Pixmap, placement: &Placement) -> Result<()>;
+    /// Take the overlay off the screen until the next `show`.
+    fn hide(&mut self) -> Result<()>;
+    /// Widest overlay that fits the monitor within the margins, in the pixels
+    /// of [`Self::scale`].
+    fn room(&mut self, placement: &Placement) -> Option<f32>;
     /// Handle pending events and keep the window on top. Call regularly.
     fn pump(&mut self) -> Result<()>;
     /// The window's pixels as the display server holds them, for screenshots.

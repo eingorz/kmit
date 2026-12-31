@@ -9,6 +9,16 @@ const FPS_WINDOW_NS: u64 = NS_PER_S;
 const LOW_WINDOW_NS: u64 = 10 * NS_PER_S;
 /// A window that has not redrawn for this long has no frame rate.
 const IDLE_NS: u64 = NS_PER_S;
+/// A gap this long between frames is a static window, not a frame rate. It is
+/// left out of every average, the measured time and the time under the limit.
+const PAUSE_NS: u64 = NS_PER_S / 4;
+/// The time under the limit is judged over stretches of this much drawing, so
+/// that uneven timestamps around the limit do not count frame by frame.
+const BUCKET_NS: u64 = NS_PER_S;
+/// Buckets of drawing time the comparison average covers.
+const COMPARE_BUCKETS: usize = 30;
+/// Drawing time the comparison needs before it gives a number.
+pub const COMPARE_MIN_S: u64 = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Reading {
@@ -17,11 +27,50 @@ pub struct Reading {
     pub low_1pct_fps: f64,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+struct Tally {
+    frames: u64,
+    ns: u64,
+}
+
+impl Tally {
+    fn add(&mut self, other: Tally) {
+        self.frames += other.frames;
+        self.ns += other.ns;
+    }
+
+    fn fps(self) -> f64 {
+        self.frames as f64 * NS_PER_S as f64 / self.ns as f64
+    }
+
+    /// Half a frame of slack, as for the colour: a 60 FPS cap reads 59.9.
+    fn under(self, limit: f64) -> bool {
+        self.ns > 0 && self.fps() + 0.5 < limit
+    }
+}
+
+/// A whole measurement, pauses left out.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Summary {
+    /// Time the window was drawing.
+    pub seconds: f64,
+    pub fps: f64,
+    /// Share of that time under the limit, 0 to 1.
+    pub under: f64,
+}
+
 #[derive(Debug, Default)]
 pub struct FrameStats {
     /// (arrival time, time since the previous frame), both in ns.
     frames: VecDeque<(u64, u64)>,
     last_pts: Option<u64>,
+    total: Tally,
+    under_ns: u64,
+    /// The bucket being filled, and the finished ones the comparison covers.
+    open: Tally,
+    recent: VecDeque<Tally>,
+    /// Frame rates below this are counted as slow.
+    limit: f64,
 }
 
 impl FrameStats {
@@ -40,12 +89,72 @@ impl FrameStats {
             if delta < IDLE_NS {
                 self.frames.push_back((pts_ns, delta));
             }
+            if delta < PAUSE_NS {
+                let frame = Tally {
+                    frames: 1,
+                    ns: delta,
+                };
+                self.total.add(frame);
+                self.open.add(frame);
+                if self.open.ns >= BUCKET_NS {
+                    self.close_bucket();
+                }
+            }
         }
         self.last_pts = Some(pts_ns);
         let cutoff = pts_ns.saturating_sub(LOW_WINDOW_NS);
         while self.frames.front().is_some_and(|&(t, _)| t < cutoff) {
             self.frames.pop_front();
         }
+    }
+
+    pub fn set_limit(&mut self, fps: f64) {
+        self.limit = fps;
+    }
+
+    fn close_bucket(&mut self) {
+        let bucket = std::mem::take(&mut self.open);
+        if bucket.ns == 0 {
+            return;
+        }
+        if bucket.under(self.limit) {
+            self.under_ns += bucket.ns;
+        }
+        self.recent.push_back(bucket);
+        // The open bucket is the last of them.
+        while self.recent.len() >= COMPARE_BUCKETS {
+            self.recent.pop_front();
+        }
+    }
+
+    /// Average FPS over the last 30 seconds of drawing, or else the whole
+    /// seconds collected so far while there are fewer than [`COMPARE_MIN_S`].
+    pub fn comparison(&self) -> Result<f64, u64> {
+        let mut sum = self.open;
+        for &bucket in &self.recent {
+            sum.add(bucket);
+        }
+        if sum.ns >= COMPARE_MIN_S * NS_PER_S {
+            Ok(sum.fps())
+        } else {
+            Err(sum.ns / NS_PER_S)
+        }
+    }
+
+    /// `None` before anything was drawn.
+    pub fn summary(&self) -> Option<Summary> {
+        if self.total.ns == 0 {
+            return None;
+        }
+        let mut under = self.under_ns;
+        if self.open.under(self.limit) {
+            under += self.open.ns;
+        }
+        Some(Summary {
+            seconds: self.total.ns as f64 / NS_PER_S as f64,
+            fps: self.total.fps(),
+            under: under as f64 / self.total.ns as f64,
+        })
     }
 
     /// Frame intervals in ms that ended after `since_ns`, oldest first. These
@@ -60,7 +169,8 @@ impl FrameStats {
 
     /// Average FPS over the last ten seconds.
     pub fn average_fps(&self, now_ns: u64) -> Option<f64> {
-        let intervals = self.intervals_ms(now_ns.saturating_sub(LOW_WINDOW_NS));
+        let mut intervals = self.intervals_ms(now_ns.saturating_sub(LOW_WINDOW_NS));
+        intervals.retain(|&d| f64::from(d) < PAUSE_NS as f64 / 1e6);
         let total: f64 = intervals.iter().map(|&d| f64::from(d)).sum();
         (total > 0.0).then_some(intervals.len() as f64 * 1000.0 / total)
     }
@@ -214,6 +324,58 @@ mod tests {
         s.push(t);
         s.push(t - 5);
         assert!((s.reading(t).unwrap().fps - 100.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn a_static_window_does_not_change_the_summary() {
+        let mut s = FrameStats::new();
+        s.set_limit(60.0);
+        let mut t = feed(&mut s, NS_PER_S, 10_000_000, 1000);
+        // A static window: nothing for a minute, then a redraw every half second.
+        t = feed(&mut s, t + 60 * NS_PER_S, 500_000_000, 20);
+        feed(&mut s, t, 10_000_000, 1000);
+        let summary = s.summary().unwrap();
+        assert!((summary.fps - 100.0).abs() < 0.1, "{summary:?}");
+        assert!((summary.seconds - 20.0).abs() < 0.1, "{summary:?}");
+        assert_eq!(summary.under, 0.0);
+    }
+
+    #[test]
+    fn time_under_the_limit() {
+        let mut s = FrameStats::new();
+        s.set_limit(60.0);
+        let t = feed(&mut s, NS_PER_S, 10_000_000, 3000);
+        feed(&mut s, t, 25_000_000, 400);
+        let summary = s.summary().unwrap();
+        assert!((summary.seconds - 40.0).abs() < 0.1, "{summary:?}");
+        assert!((summary.fps - 85.0).abs() < 0.1, "{summary:?}");
+        assert!((summary.under - 0.25).abs() < 0.01, "{summary:?}");
+    }
+
+    #[test]
+    fn uneven_timestamps_at_the_limit_are_not_slow() {
+        let mut s = FrameStats::new();
+        s.set_limit(60.0);
+        let mut t = NS_PER_S;
+        for _ in 0..600 {
+            for step in [32_000_000, 1_333_334] {
+                t += step;
+                s.push(t);
+            }
+        }
+        assert_eq!(s.summary().unwrap().under, 0.0);
+    }
+
+    #[test]
+    fn comparison_needs_ten_seconds_and_covers_thirty() {
+        let mut s = FrameStats::new();
+        let t = feed(&mut s, NS_PER_S, 10_000_000, 901);
+        assert_eq!(s.comparison(), Err(9));
+        let t = feed(&mut s, t, 10_000_000, 200);
+        assert!((s.comparison().unwrap() - 100.0).abs() < 0.1);
+        // 30 s at a new rate pushes the old one out.
+        feed(&mut s, t, 8_000_000, 3800);
+        assert!((s.comparison().unwrap() - 125.0).abs() < 0.1);
     }
 
     #[test]

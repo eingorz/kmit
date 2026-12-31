@@ -125,7 +125,7 @@ pub struct Settings {
     appearance: Appearance,
     thresholds: thresholds::Thresholds,
     window: gtk::Window,
-    presets: [(Preset, gtk::ToggleButton); 4],
+    presets: [(Preset, gtk::ToggleButton); 5],
     undo: gtk::Button,
     pick: gtk::Button,
     /// The `kmit run` started from here, until it ends.
@@ -680,7 +680,7 @@ fn shortcuts(window: &gtk::Window, sender: &Sender) {
 
 type Header = (
     gtk::WindowHandle,
-    [(Preset, gtk::ToggleButton); 4],
+    [(Preset, gtk::ToggleButton); 5],
     gtk::Button,
     gtk::Button,
 );
@@ -695,6 +695,7 @@ fn header(sender: &Sender) -> Header {
             Preset::Minimal => "Minimal",
             Preset::Compact => "Compact",
             Preset::Full => "Full",
+            Preset::Bar => "Bar",
             Preset::Custom => "Custom",
         };
         let button = segment(&control, name, &format!("{name} preset"));

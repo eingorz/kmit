@@ -1,4 +1,4 @@
-//! A tray icon with Settings and Stop, on desktops that have a tray. GNOME has
+//! A tray icon with the commands and the settings, on desktops that have a tray. GNOME has
 //! none without an extension; there kmit says nothing about it.
 
 use std::path::PathBuf;
@@ -8,13 +8,16 @@ use ksni::blocking::{Handle, TrayMethods};
 use ksni::menu::StandardItem;
 use tiny_skia::{Color, FillRule, Paint, Path, PathBuilder, Pixmap, Rect, Transform};
 
+/// The same commands as on the command line.
+type Commands = Arc<dyn Fn(&str) -> String + Send + Sync>;
+
 pub struct Tray {
-    stop: Arc<dyn Fn() + Send + Sync>,
+    commands: Commands,
     config: Option<PathBuf>,
 }
 
-pub fn show(stop: Arc<dyn Fn() + Send + Sync>, config: Option<PathBuf>) -> Option<Handle<Tray>> {
-    Tray { stop, config }.spawn().ok()
+pub fn show(commands: Commands, config: Option<PathBuf>) -> Option<Handle<Tray>> {
+    Tray { commands, config }.spawn().ok()
 }
 
 impl Tray {
@@ -55,19 +58,28 @@ impl ksni::Tray for Tray {
     }
 
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
+        let command = |label: &str, command: &'static str| {
+            StandardItem {
+                label: label.into(),
+                activate: Box::new(move |tray: &mut Self, _| {
+                    (tray.commands)(command);
+                }),
+                ..StandardItem::default()
+            }
+            .into()
+        };
         vec![
+            command("Show or hide overlay", "toggle"),
+            command("Set baseline", "compare"),
+            command("Clear baseline", "compare clear"),
+            ksni::MenuItem::Separator,
             StandardItem {
                 label: "Settings".into(),
                 activate: Box::new(|tray: &mut Self, _| tray.open_settings()),
                 ..StandardItem::default()
             }
             .into(),
-            StandardItem {
-                label: "Stop".into(),
-                activate: Box::new(|tray: &mut Self, _| (tray.stop)()),
-                ..StandardItem::default()
-            }
-            .into(),
+            command("Stop", "stop"),
         ]
     }
 }

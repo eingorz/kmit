@@ -195,6 +195,29 @@ impl Overlay for LayerOverlay {
         Ok(())
     }
 
+    fn hide(&mut self) -> Result<()> {
+        // Dropping the surface destroys it; `show` makes a new one.
+        self.state.surface = None;
+        self.conn.flush()?;
+        Ok(())
+    }
+
+    fn room(&mut self, placement: &Placement) -> Option<f32> {
+        // Without a named monitor the compositor chooses, so take the
+        // narrowest.
+        let outputs = &self.state.outputs;
+        let infos: Vec<_> = outputs.outputs().filter_map(|o| outputs.info(&o)).collect();
+        let width = |i: &smithay_client_toolkit::output::OutputInfo| i.logical_size.map(|s| s.0);
+        let named = infos
+            .iter()
+            .find(|i| placement.monitor.is_some() && i.name == placement.monitor);
+        let width = match named {
+            Some(info) => width(info),
+            None => infos.iter().filter_map(width).min(),
+        }?;
+        Some(((width - 2 * placement.margin.max(0)) * self.state.scale.max(1)) as f32)
+    }
+
     fn pump(&mut self) -> Result<()> {
         self.queue.dispatch_pending(&mut self.state)?;
         self.conn.flush()?;

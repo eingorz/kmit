@@ -24,6 +24,16 @@ fn list(config: &mut Config, change: impl FnOnce(&mut List)) {
     }
     if shown != before {
         config.rows = config::lines(&shown);
+        config.bar = config.is_bar();
+        config.preset = Preset::Custom;
+    }
+}
+
+/// Lay the overlay out as a bar or not, keeping what it shows.
+pub fn set_bar(config: &mut Config, bar: bool) {
+    if config.is_bar() != bar {
+        config.rows = config.active_rows();
+        config.bar = bar;
         config.preset = Preset::Custom;
     }
 }

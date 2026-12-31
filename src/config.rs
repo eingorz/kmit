@@ -130,11 +130,18 @@ pub enum Preset {
     #[default]
     Compact,
     Full,
+    Bar,
     Custom,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 4] = [Self::Minimal, Self::Compact, Self::Full, Self::Custom];
+    pub const ALL: [Preset; 5] = [
+        Self::Minimal,
+        Self::Compact,
+        Self::Full,
+        Self::Bar,
+        Self::Custom,
+    ];
 
     /// Built-in rows; `None` for `Custom`, whose rows come from the file.
     pub fn rows(self) -> Option<Vec<Vec<Metric>>> {
@@ -142,7 +149,8 @@ impl Preset {
         match self {
             Self::Minimal => Some(vec![vec![Fps]]),
             Self::Compact => Some(vec![vec![Fps, Frametime], vec![GpuUsage], vec![CpuUsage]]),
-            Self::Full => Some(vec![
+            // The bar shows what Full does, on one line.
+            Self::Full | Self::Bar => Some(vec![
                 vec![Fps, Frametime],
                 vec![Graph],
                 vec![GpuUsage, GpuTemp, GpuPower],
@@ -279,6 +287,12 @@ pub struct Config {
     pub order: Vec<Item>,
     /// How often the numbers change.
     pub interval_ms: u64,
+    /// The `custom` preset is laid out as a bar.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bar: bool,
+    /// Send a notification when a measurement ends.
+    #[serde(skip_serializing_if = "Clone::clone")]
+    pub notify: bool,
     /// Which GPU to report, in discovery order (discrete cards first).
     pub gpu: usize,
     pub placement: Placement,
@@ -294,6 +308,8 @@ impl Default for Config {
             rows: Preset::Compact.rows().unwrap_or_default(),
             order: Vec::new(),
             interval_ms: 250,
+            bar: false,
+            notify: true,
             gpu: 0,
             placement: Placement::default(),
             style: Style::default(),
@@ -306,6 +322,11 @@ impl Default for Config {
 impl Config {
     pub fn active_rows(&self) -> Vec<Vec<Metric>> {
         self.preset.rows().unwrap_or_else(|| self.rows.clone())
+    }
+
+    /// Whether the overlay is one line.
+    pub fn is_bar(&self) -> bool {
+        self.preset == Preset::Bar || (self.preset == Preset::Custom && self.bar)
     }
 
     /// Shown metrics in reading order, each once.
@@ -373,11 +394,17 @@ impl Config {
     /// Replace the file in one step, so a reader never sees half of it.
     pub fn save(&self, path: &Path) -> Result<()> {
         let text = toml::to_string(self).context("cannot serialise the settings")?;
+        write(path, &text)
+    }
+}
+
+/// Replace a file in one step.
+pub fn write(path: &Path, text: &str) -> Result<()> {
         // Write through a symlink instead of replacing it.
         let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
         let dir = path.parent().context("the config path has no directory")?;
         std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
-        let temporary = path.with_extension(format!("toml.{}", std::process::id()));
+        let temporary = path.with_extension(format!("tmp{}", std::process::id()));
         let written = std::fs::File::create(&temporary)
             .and_then(|mut file| {
                 file.write_all(text.as_bytes())?;
@@ -388,7 +415,6 @@ impl Config {
             let _ = std::fs::remove_file(&temporary);
         }
         written.with_context(|| format!("cannot write {}", path.display()))
-    }
 }
 
 pub fn default_path() -> PathBuf {

@@ -934,6 +934,7 @@ dependencies = [
  "toml",
  "wayland-client",
  "x11rb",
+ "zbus",
 ]
 
 [[package]]

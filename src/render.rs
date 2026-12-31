@@ -8,7 +8,7 @@ use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, PremultipliedColorU
 
 use crate::config::{Config, Graph, Metric, Style};
 use crate::sensors::Sample;
-use crate::stats::Reading;
+use crate::stats::{COMPARE_MIN_S, Reading};
 
 /// Geist and Geist Mono; the other two for configs made with 0.1.0, which
 /// offered them.
@@ -28,6 +28,42 @@ pub struct Data {
     pub average_fps: Option<f64>,
     pub intervals_ms: Vec<f32>,
     pub sensors: Sample,
+    /// The line that compares the average with a baseline.
+    pub compare: Option<Compare>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Compare {
+    /// The average, or the seconds of frames collected while there are too few.
+    pub average: Result<f64, u64>,
+    pub baseline: Option<f64>,
+    /// How old a baseline from an earlier run is.
+    pub age: Option<String>,
+}
+
+impl Compare {
+    /// The average, the change in percent and the baseline's age.
+    pub fn texts(&self) -> Vec<String> {
+        let mut texts = match self.average {
+            Ok(average) => {
+                let mut texts = vec![format!("{average:.0}")];
+                texts.extend(self.baseline.map(|b| change(average, b)));
+                texts
+            }
+            Err(seconds) => vec!["–".into(), format!("{seconds}/{COMPARE_MIN_S} s")],
+        };
+        texts.extend(self.age.clone());
+        texts
+    }
+}
+
+/// The sign tells the direction without any colour.
+fn change(average: f64, baseline: f64) -> String {
+    match ((average / baseline - 1.0) * 100.0).round() as i64 {
+        0 => "±0 %".into(),
+        p if p > 0 => format!("+{p} %"),
+        p => format!("−{} %", -p),
+    }
 }
 
 pub struct Rendered {
@@ -69,6 +105,14 @@ enum Line {
     Graph,
 }
 
+/// A part of the bar: a group of the list with its name.
+struct Segment {
+    label: Option<Span>,
+    /// Empty for the graph.
+    cells: Vec<Cell>,
+    width: f32,
+}
+
 /// Width of the name column and of the value columns, in em.
 const LABEL_COLUMN: f32 = 3.0;
 const COLUMNS: [f32; 3] = [4.0, 3.4, 4.0];
@@ -95,16 +139,35 @@ impl Renderer {
         }
     }
 
-    pub fn render(&mut self, config: &Config, data: &Data, scale: f32) -> Rendered {
+    /// `room` is the widest the overlay may be; a bar wraps to fit it.
+    pub fn render(
+        &mut self,
+        config: &Config,
+        data: &Data,
+        scale: f32,
+        room: Option<f32>,
+    ) -> Rendered {
         let style = &config.style;
         self.use_family(&style.font);
         let size = style.size.clamp(8.0, 64.0) * scale;
         let rows = config.lines();
         let shown = rows.iter().map(Vec::len).sum::<usize>();
-        let lines: Vec<Option<Line>> = rows
+        let bar = config.is_bar();
+        let mut lines: Vec<Option<Line>> = rows
             .iter()
-            .map(|row| line(row, data, style, size, shown == 1))
+            .map(|row| line(row, data, style, size, shown == 1 && data.compare.is_none()))
             .collect();
+        if let Some(compare) = &data.compare {
+            let line = Some(compare_line(compare, style, size));
+            // It takes the place of the plain average, if that is shown.
+            match rows.iter().position(|row| row.contains(&Metric::AvgFps)) {
+                Some(at) => lines[at] = line,
+                None => lines.push(line),
+            }
+        }
+        if bar {
+            return self.bar(config, data, lines, size, scale, room);
+        }
 
         let pad_x = (size * 0.875).round();
         let pad_y = (size * 0.75).round();
@@ -222,6 +285,137 @@ impl Renderer {
                         self.cell(&mut pixmap, cell, right, baseline);
                     }
                 }
+            }
+        }
+        Rendered {
+            pixmap,
+            rows: extents,
+        }
+    }
+
+    /// Every group side by side, divided by 1 px lines, on as many rows as
+    /// the room asks for.
+    fn bar(
+        &mut self,
+        config: &Config,
+        data: &Data,
+        lines: Vec<Option<Line>>,
+        size: f32,
+        scale: f32,
+        room: Option<f32>,
+    ) -> Rendered {
+        let style = &config.style;
+        let pad = (size * 0.75).round();
+        // Between neighbours in a group, and on each side of a divider.
+        let (inner, outer) = ((size * 0.7).round(), (size * 0.75).round());
+        let rule = scale.max(1.0).round();
+        let row_height = (size * 2.0).round();
+
+        let mut segments = Vec::new();
+        for line in lines.into_iter().flatten() {
+            let (label, mut cells) = match line {
+                Line::Graph => (None, Vec::new()),
+                Line::Head(cells) => (None, cells),
+                Line::Values { label, cells } => (Some(label), cells),
+            };
+            for cell in &mut cells {
+                // A large number does not fit the bar's height, and room for
+                // four digits keeps it still.
+                if cell.value.medium {
+                    cell.value.size = (size * 1.35).round();
+                    cell.template = "8888";
+                }
+                if cell.template == "88.8" {
+                    cell.template = "888.8";
+                }
+            }
+            let width = if cells.is_empty() {
+                (size * 6.0).round()
+            } else {
+                let mut width: f32 = cells.iter().map(|c| self.cell_width(c)).sum();
+                width += inner * (cells.len() - 1) as f32;
+                if let Some(label) = &label {
+                    width += self.text_width(label) + (size * 0.5).round();
+                }
+                width.ceil()
+            };
+            segments.push(Segment {
+                label,
+                cells,
+                width,
+            });
+        }
+
+        let limit = room.map_or(f32::MAX, |r| r - 2.0 * pad);
+        let mut rows: Vec<(f32, Vec<Segment>)> = Vec::new();
+        for segment in segments {
+            let step = 2.0 * outer + rule + segment.width;
+            match rows.last_mut() {
+                Some((width, row)) if *width + step <= limit => {
+                    *width += step;
+                    row.push(segment);
+                }
+                _ => rows.push((segment.width, vec![segment])),
+            }
+        }
+
+        let widest = rows.iter().map(|r| r.0).fold(0.0, f32::max);
+        let width = (widest + 2.0 * pad).ceil().max(1.0) as u32;
+        let height = (rows.len() as f32 * row_height) as u32;
+        let mut pixmap = Pixmap::new(width, height.max(1)).expect("overlay has a non-zero size");
+        let extents = (0..rows.len())
+            .map(|i| Some((i as f32 * row_height, row_height)))
+            .collect();
+        if rows.is_empty() {
+            return Rendered {
+                pixmap,
+                rows: extents,
+            };
+        }
+        background(&mut pixmap, style, style.radius * scale);
+
+        let dim = mix(
+            parse_color(&style.text),
+            parse_color(&style.background),
+            0.16,
+        );
+        let mut paint = Paint::default();
+        paint.set_color(dim);
+        for (i, (_, row)) in rows.iter().enumerate() {
+            let top = i as f32 * row_height;
+            let baseline = (top + row_height / 2.0 + size * 0.355).round();
+            let mut x = pad;
+            for (n, segment) in row.iter().enumerate() {
+                if n > 0 {
+                    x += outer;
+                    let line = (x, top + size * 0.5, rule, row_height - size);
+                    if let Some(rect) = tiny_skia::Rect::from_xywh(line.0, line.1, line.2, line.3) {
+                        pixmap.fill_rect(rect, &paint, Transform::identity(), None);
+                    }
+                    x += rule + outer;
+                }
+                let mut at = x;
+                if segment.cells.is_empty() {
+                    let area = (x, top + size * 0.45, segment.width, row_height - size * 0.9);
+                    graph(
+                        &mut pixmap,
+                        &data.intervals_ms,
+                        style,
+                        &config.graph,
+                        area,
+                        size,
+                    );
+                }
+                if let Some(label) = &segment.label {
+                    self.text(&mut pixmap, label, at.round(), baseline);
+                    at += self.text_width(label) + (size * 0.5).round();
+                }
+                for cell in &segment.cells {
+                    let right = (at + self.value_width(cell)).round();
+                    self.cell(&mut pixmap, cell, right, baseline);
+                    at += self.cell_width(cell) + inner;
+                }
+                x += segment.width;
             }
         }
         Rendered {
@@ -451,6 +645,35 @@ fn line(row: &[Metric], data: &Data, style: &Style, size: f32, bare: bool) -> Op
     })
 }
 
+fn compare_line(compare: &Compare, style: &Style, size: f32) -> Line {
+    let text = parse_color(&style.text);
+    let dim = mix(text, parse_color(&style.background), 0.62);
+    let span = |content: String, color| Span {
+        text: content,
+        size,
+        medium: false,
+        spacing: 0.0,
+        color,
+    };
+    let templates = ["8888", "+888 %", ""];
+    let texts = compare.texts();
+    let age = compare.age.is_some().then(|| texts.len() - 1);
+    let cells = texts
+        .into_iter()
+        .enumerate()
+        .map(|(i, content)| Cell {
+            value: span(content, if Some(i) == age { dim } else { text }),
+            template: templates.get(i).copied().unwrap_or(""),
+            unit: None,
+            gap: 0.0,
+        })
+        .collect();
+    Line::Values {
+        label: span("AVG".into(), dim),
+        cells,
+    }
+}
+
 fn background(pixmap: &mut Pixmap, style: &Style, radius: f32) {
     let (w, h) = (pixmap.width() as f32, pixmap.height() as f32);
     let r = radius.clamp(0.0, w.min(h) / 2.0);
@@ -558,7 +781,7 @@ mod tests {
     #[test]
     fn unavailable_metrics_hide_their_row() {
         let config = Config::default();
-        let out = Renderer::new().render(&config, &data(144.0), 1.0);
+        let out = Renderer::new().render(&config, &data(144.0), 1.0, None);
         assert!(out.rows[0].is_some());
         assert_eq!(out.rows[1], None, "no GPU or CPU readings");
     }
@@ -570,8 +793,8 @@ mod tests {
             preset: Preset::Minimal,
             ..Config::default()
         };
-        let a = renderer.render(&config, &data(9.0), 1.0).pixmap;
-        let b = renderer.render(&config, &data(144.0), 1.0).pixmap;
+        let a = renderer.render(&config, &data(9.0), 1.0, None).pixmap;
+        let b = renderer.render(&config, &data(144.0), 1.0, None).pixmap;
         assert_eq!((a.width(), a.height()), (b.width(), b.height()));
     }
 
@@ -581,6 +804,52 @@ mod tests {
         assert_eq!(fps_color(&style, 59.9), parse_color(&style.text));
         assert_eq!(fps_color(&style, 45.0), parse_color(&style.warn_color));
         assert_eq!(fps_color(&style, 20.0), parse_color(&style.bad_color));
+    }
+
+    #[test]
+    fn the_change_is_signed() {
+        assert_eq!(change(117.0, 100.0), "+17 %");
+        assert_eq!(change(92.0, 100.0), "−8 %");
+        assert_eq!(change(100.2, 100.0), "±0 %");
+        let few = Compare {
+            average: Err(4),
+            baseline: Some(100.0),
+            age: Some("2 h old".into()),
+        };
+        assert_eq!(few.texts(), ["–", "4/10 s", "2 h old"]);
+    }
+
+    #[test]
+    fn a_bar_is_one_line_that_does_not_move_and_wraps_to_fit() {
+        let mut renderer = Renderer::new();
+        let config = Config {
+            preset: Preset::Bar,
+            ..Config::default()
+        };
+        let sample = |v: f32| Data {
+            sensors: Sample {
+                gpu_usage: Some(v),
+                gpu_temp: Some(v),
+                gpu_power: Some(v),
+                vram_gib: Some(v / 10.0),
+                cpu_usage: Some(v),
+                cpu_temp: Some(v),
+                ram_gib: Some(v / 10.0),
+            },
+            compare: Some(Compare {
+                average: Ok(f64::from(v)),
+                baseline: Some(50.0),
+                age: None,
+            }),
+            ..data(f64::from(v))
+        };
+        let a = renderer.render(&config, &sample(7.0), 1.0, None);
+        let b = renderer.render(&config, &sample(100.0), 1.0, None);
+        assert_eq!(a.rows.len(), 1);
+        assert_eq!(a.pixmap.width(), b.pixmap.width());
+        let narrow = renderer.render(&config, &sample(100.0), 1.0, Some(500.0));
+        assert!(narrow.rows.len() > 1);
+        assert!(narrow.pixmap.width() <= 500);
     }
 
     #[test]
@@ -604,8 +873,8 @@ mod tests {
                 },
                 ..data(f64::from(v))
             };
-            let a = renderer.render(&config, &sample(7.0), 1.0).pixmap;
-            let b = renderer.render(&config, &sample(100.0), 1.0).pixmap;
+            let a = renderer.render(&config, &sample(7.0), 1.0, None).pixmap;
+            let b = renderer.render(&config, &sample(100.0), 1.0, None).pixmap;
             assert_eq!((a.width(), a.height()), (b.width(), b.height()), "{font}");
         }
     }

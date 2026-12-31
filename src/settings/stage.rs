@@ -237,12 +237,27 @@ impl Stage {
             .collect();
     }
 
+    /// Logical width of the monitor the overlay goes to.
+    fn monitor_width(&self, config: &Config) -> Option<i32> {
+        let wanted = config.placement.monitor.clone().or_else(primary_monitor);
+        let monitors = gdk::Display::default()?.monitors();
+        let all: Vec<gdk::Monitor> = monitors.iter::<gdk::Monitor>().flatten().collect();
+        all.iter()
+            .find(|m| m.connector().map(String::from) == wanted)
+            .or_else(|| all.first())
+            .map(|m| m.geometry().width())
+    }
+
     pub fn draw(&mut self, config: &Config, live: bool) {
         let mut data = self.data.clone();
         data.intervals_ms = newest(&data.intervals_ms, config.graph.span_ns() as f32 / 1e6);
 
         let scale = self.front.scale_factor().max(1);
-        let rendered = self.renderer.render(config, &data, scale as f32);
+        // As wide as on the chosen monitor, so that a bar wraps as it will there.
+        let room = self.monitor_width(config).map(|width| {
+            ((width - 2 * config.placement.margin.max(0)) * scale) as f32
+        });
+        let rendered = self.renderer.render(config, &data, scale as f32, room);
         let k = f64::from(scale);
         let size = (
             f64::from(rendered.pixmap.width()) / k,

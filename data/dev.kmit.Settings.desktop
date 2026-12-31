@@ -7,7 +7,19 @@ Icon=dev.kmit
 Terminal=false
 Categories=Utility;
 Keywords=fps;overlay;game;
-Actions=settings;stop;
+Actions=toggle;compare;clear;settings;stop;
+
+[Desktop Action toggle]
+Name=Show or Hide Overlay
+Exec=kmit toggle
+
+[Desktop Action compare]
+Name=Set Baseline
+Exec=kmit compare
+
+[Desktop Action clear]
+Name=Clear Baseline
+Exec=kmit compare clear
 
 [Desktop Action settings]
 Name=Settings

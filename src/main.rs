@@ -3,11 +3,13 @@ mod capture;
 mod config;
 mod dmabuf;
 mod ipc;
+mod notify;
 mod overlay;
 mod probe;
 mod render;
 mod sensors;
 mod settings;
+mod state;
 mod stats;
 mod tray;
 
@@ -18,10 +20,13 @@ use anyhow::{Result, bail};
 const USAGE: &str = "Kmit shows the FPS of any window as an overlay.
 
 Usage:
-  kmit            pick a window and show its FPS
-  kmit settings   open the settings window
-  kmit stop       close the overlay
-  kmit --help     show this help";
+  kmit                pick a window and show its FPS
+  kmit toggle         hide or show the overlay; picks a window if none is measured
+  kmit compare        keep the average FPS as the baseline to compare with
+  kmit compare clear  forget the baseline
+  kmit settings       open the settings window
+  kmit stop           close the overlay
+  kmit --help         show this help";
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -32,6 +37,11 @@ fn main() -> Result<()> {
             Ok(())
         }
         Some("run") => app::run(options(&args[1..])?),
+        Some("toggle") => app::run(app::Options {
+            toggle: true,
+            ..options(&args[1..])?
+        }),
+        Some("compare") => compare(&args[1..]),
         Some("settings") => settings::run(settings_options(&args[1..])?),
         Some("stop") => ipc::stop().map(drop),
         // Used by scripts/compare_mangohud.py.
@@ -40,13 +50,29 @@ fn main() -> Result<()> {
     }
 }
 
-/// `kmit run [--demo] [--config FILE] [--dump FILE.png]`
+fn compare(args: &[String]) -> Result<()> {
+    let command = match args {
+        [] => "compare",
+        [clear] if clear == "clear" => "compare clear",
+        _ => bail!("{USAGE}"),
+    };
+    match ipc::ask(command) {
+        Some(reply) => println!("{reply}"),
+        // Nothing is running that would have to hear of it.
+        None if command == "compare clear" => state::clear_baseline()?,
+        None => bail!("Nothing is being measured. Start with `kmit`."),
+    }
+    Ok(())
+}
+
+/// `kmit run [--demo [--rate FILE]] [--config FILE] [--dump FILE.png]`
 fn options(args: &[String]) -> Result<app::Options> {
     let mut options = app::Options::default();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--demo" => options.demo = true,
+            "--rate" => options.rate = args.next().map(PathBuf::from),
             "--config" => options.config = args.next().map(PathBuf::from),
             "--dump" => options.dump = args.next().map(PathBuf::from),
             _ => bail!("{USAGE}"),

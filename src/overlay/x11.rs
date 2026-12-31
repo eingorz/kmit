@@ -183,6 +183,20 @@ impl Overlay for X11Overlay {
         Ok(())
     }
 
+    fn hide(&mut self) -> Result<()> {
+        if self.mapped {
+            self.conn.unmap_window(self.window)?;
+            self.conn.flush()?;
+            self.mapped = false;
+        }
+        Ok(())
+    }
+
+    fn room(&mut self, placement: &Placement) -> Option<f32> {
+        let (_, _, width, _) = self.monitor(placement.monitor.as_deref()).ok()?;
+        Some((width - 2 * placement.margin.max(0)) as f32)
+    }
+
     fn pump(&mut self) -> Result<()> {
         while let Some(event) = self.conn.poll_for_event()? {
             if let Event::Expose(_) = event {
