@@ -45,9 +45,13 @@ window shows them with the path to copy; Kmit does not register them itself.
 
 | Command | |
 |---|---|
-| `kmit toggle` | pick a window, then hide or show the overlay |
+| `kmit toggle` | measure the focused window, then hide or show the overlay |
 | `kmit compare` | keep the average FPS as the baseline |
 | `kmit compare clear` | forget the baseline |
+
+On GNOME, `kmit toggle` measures the window you are in, with no dialog. Elsewhere,
+when that fails, or with "Ask every time" chosen in the settings, the system's
+picker opens. Plain `kmit` and "Pick window" always open it.
 
 With a baseline the overlay shows the average of the last 30 seconds of drawing
 and the change, such as `117 +17 %`. Run `kmit compare` again to replace the
@@ -65,7 +69,7 @@ listed in the settings.
 
 ## How it works
 
-Kmit asks the desktop for the window through the ScreenCast portal, the path
+Kmit normally asks the desktop for the window through the ScreenCast portal, the path
 screen sharing uses, and receives it as a PipeWire stream. The compositor sends
 a frame whenever the window redraws. Kmit counts the frames' timestamps and never
 reads the picture.
@@ -106,7 +110,8 @@ window.
 - **CPU and GPU readings are for the whole system.** The portal does not say
   which process owns the window.
 - The overlay is placed on a monitor, not attached to the window.
-- The system asks which window to measure on every start.
+- The system asks which window to measure on every start, except for
+  `kmit toggle` on GNOME.
 - No FPS limiter and no frame logging. MangoHud remains the tool for benchmarks.
 
 ## Support
@@ -118,6 +123,7 @@ window.
 | GPU | NVIDIA; AMD sensor files on an integrated GPU | AMD graphics cards, Intel |
 | Settings window | mouse and keyboard on a virtual X server | screen readers, more than one monitor, fractional scaling |
 | Tray icon | 0.2.0 menu against a test tray host | the new menu entries, KDE and other real trays; GNOME shows none without an extension |
+| Shortcut on the focused window | a headless GNOME compositor (Mutter 51) | a real desktop session and a bound key |
 | Toggle, compare, summary, bar | synthetic frames on a virtual X server | a real window, a system shortcut on a desktop, layer-shell, a visible notification |
 
 ## Licence

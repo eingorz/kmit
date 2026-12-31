@@ -1,5 +1,5 @@
 pkgname=kmit-git
-pkgver=0.3.0
+pkgver=0.4.0
 pkgrel=1
 pkgdesc='FPS overlay for any window, without touching the game'
 arch=('x86_64')
@@ -18,7 +18,7 @@ sha256sums=('SKIP')
 
 pkgver() {
   cd kmit
-  printf '0.3.0.r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+  printf '0.4.0.r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
 }
 
 prepare() {

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0
+
+- On GNOME, `kmit toggle` with nothing running measures the focused window
+  without asking. The picker still opens if that cannot be done, or if the
+  settings window has the focus.
+- A setting beside the shortcuts, "Focused window" (default) or "Ask every
+  time". Choosing the second writes `toggle_window` to the config file, which
+  0.3.0 cannot read.
+- `kmit toggle --pick` always asks; the "Show or Hide Overlay" menu action uses
+  it.
+
 ## 0.3.0
 
 - `kmit toggle`, for a system shortcut: picks a window, and after that hides

@@ -22,7 +22,7 @@ Mutter limits window streams to 60 FPS unless the consumer negotiates
 `maxFramerate`; the value `0/1` disables the limit.
 
 ```
-portal (ashpd) → PipeWire → frame statistics ┐
+portal (ashpd) or Mutter → PipeWire → frames ┐
 NVML / sysfs, /proc, hwmon ──────────────────┼→ renderer → layer-shell | XWayland
 config.toml (watched) ───────────────────────┘
 ```
@@ -38,6 +38,34 @@ config.toml (watched) ───────────────────�
 | The compositor decides how streams behave | each desktop needs its own test |
 
 A window that is not redrawing shows `–`, not 0.
+
+## The focused window
+
+The portal always asks which window. A shortcut pressed in a game should not,
+so on GNOME `kmit toggle` uses Mutter's own `org.gnome.Mutter.ScreenCast`:
+`CreateSession`, `RecordWindow` without a `window-id` (Mutter then takes the
+focused one), `Start`, and the node from `PipeWireStreamAdded` on the default
+PipeWire daemon. Format negotiation is the same as with the portal.
+
+**It is not a public API** and can change or go away. Any error, no answer
+within 1 s, or no agreed format within 2 s more opens the portal's picker. niri
+implements the interface but may want a window id; nothing is done for it beyond
+that fallback.
+
+- Only `kmit toggle` does this. With plain `kmit`, the menu and "Pick window"
+  the focused window is a menu or the settings. The application's "Show or Hide
+  Overlay" action passes `--pick` for the same reason; the tray exists only
+  while something is measured, so its entry only hides and shows.
+- The settings window is never measured: while it has the focus it holds a lock
+  on `kmit.focus` in `XDG_RUNTIME_DIR`, and a toggle then opens the picker.
+- The focus is read before Kmit creates anything that could take it.
+- Nothing says which window was taken; Mutter gives no title.
+
+Tried on a headless Mutter 51.2 at 144 Hz with `vkcube`, limited by MangoHud:
+100 FPS read 100.00 and 60 read 60.00, so the 60 FPS cap is off on this path
+too. With vsync, `vkcube` ran at 144.5 FPS alone and 124.1 while captured, and
+Kmit read 125: there the capture itself cost the game frames. This has not been
+measured on a real screen.
 
 ## Averages, comparing and runs
 
@@ -172,6 +200,7 @@ overlay.
 | Path | Contents |
 |---|---|
 | `src/capture.rs`, `src/dmabuf.rs` | portal, PipeWire format negotiation |
+| `src/focused.rs` | the focused window through Mutter |
 | `src/stats.rs` | FPS, frametime, 1% low |
 | `src/sensors/` | NVIDIA, AMD, Intel, CPU and memory; a missing value is hidden |
 | `src/render.rs` | draws the overlay |
